@@ -16,13 +16,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { browserStore, revokeAiConsent } from "@/hooks/aiConsentGate";
 import { themeKey } from "@/providers/ThemeProvider";
-import { ROUTES } from "@/lib/constants";
+import { useConvex } from "convex/react";
+import { api } from "../../../../../../convex/_generated/api";
+import {
+  blockedTitle,
+  deletionReasons,
+  deletionFailed as failed,
+} from "../../../../../../packages/shared/src/accountDeletion";
+import { ROUTES, SUPPORT_EMAIL_URL } from "@/lib/constants";
 
 const retry = "Sign in again before deleting your account.";
-const failed = "Unable to delete your account. Sign in again and retry, or contact support.";
 
 export function DeleteAccount({ id }: { id: string }) {
   const clerk = useClerk();
+  const convex = useConvex();
+  const [reasons, setReasons] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,6 +39,12 @@ export function DeleteAccount({ id }: { id: string }) {
     // Clerk may retry after its modal closes. Recheck the actual active session on each invocation.
     const user = clerk.user;
     if (user?.id !== id || clerk.session?.id !== sessionId) throw Error(retry);
+    const blockers = await deletionReasons(convex.url, clerk.session, api.users.accountDeletionCheck);
+    if (clerk.user?.id !== id || clerk.session?.id !== sessionId) throw Error(retry);
+    if (blockers.length) {
+      setReasons(blockers);
+      return "blocked";
+    }
     const apple = user.externalAccounts.some((account) => account.provider.toLowerCase().includes("apple"));
     await user.delete();
     return apple ? "apple" : "deleted";
@@ -41,11 +55,18 @@ export function DeleteAccount({ id }: { id: string }) {
     const sessionId = clerk.session?.id;
     if (!sessionId || clerk.user?.id !== id) return setError(retry);
     pending.current = true;
+    setError("");
     setBusy(true);
     setOpen(false); // Release the dialog focus trap before Clerk opens reverification.
     let result;
     try {
       result = await remove(sessionId);
+      if (result === "blocked") {
+        pending.current = false;
+        setBusy(false);
+        setOpen(true);
+        return;
+      }
       if (result !== "apple" && result !== "deleted") throw Error(failed);
     } catch (error) {
       pending.current = false;
@@ -88,6 +109,7 @@ export function DeleteAccount({ id }: { id: string }) {
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        setReasons([]);
         setError("");
       }}
     >
@@ -98,10 +120,27 @@ export function DeleteAccount({ id }: { id: string }) {
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete Account</AlertDialogTitle>
+          <AlertDialogTitle>{reasons.length ? blockedTitle : "Delete Account"}</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently deletes your Gettitonline account and signs you out. This action cannot be
-            undone.
+            {reasons.length ? (
+              <span role="alert">
+                {reasons.map((reason) => (
+                  <span key={reason} className="mb-2 block">
+                    {reason}
+                  </span>
+                ))}
+                Need help?{" "}
+                <a className="underline" href={SUPPORT_EMAIL_URL}>
+                  Contact support
+                </a>
+                .
+              </span>
+            ) : (
+              <>
+                This permanently deletes your Gettitonline account and signs you out. This action cannot be
+                undone.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (
@@ -111,9 +150,11 @@ export function DeleteAccount({ id }: { id: string }) {
         )}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={confirm} disabled={busy}>
-            Delete
-          </Button>
+          {!reasons.length && (
+            <Button variant="destructive" onClick={confirm} disabled={busy}>
+              Delete
+            </Button>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -1,21 +1,29 @@
 import React from 'react';
-import { ActivityIndicator, Alert, View, StyleSheet, ScrollView, Linking, Pressable } from 'react-native';
+import {
+  AccessibilityInfo,
+  Platform,
+  ActivityIndicator,
+  Alert,
+  View,
+  StyleSheet,
+  ScrollView,
+  Linking,
+  Pressable,
+} from 'react-native';
 import { Text, useTheme, Switch, Divider, Surface, Portal, Dialog, Button } from 'react-native-paper';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useConvex } from 'convex/react';
+import { api } from '../../../../../convex/_generated/api';
+import { blockedTitle, deletionReasons, deletionFailed } from '../../../../../packages/shared/src/accountDeletion';
+import { useAuth, useClerk, useUser } from '@clerk/clerk-expo';
 import type { RootStackParamList } from '../../types';
 import { useAppAuth } from '../../context/AuthProvider';
 import { useAppTheme } from '../../context/ThemeProvider';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { MotiView } from 'moti';
 import { StackHeader } from '../../components/ui/Header';
-import {
-  getAIConsentRecord,
-  requestAIConsent,
-  revokeAIConsent,
-  type AIConsentRecord,
-} from '../../services/aiConsent';
+import { getAIConsentRecord, requestAIConsent, revokeAIConsent, type AIConsentRecord } from '../../services/aiConsent';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
@@ -30,6 +38,9 @@ export default function SettingsScreen({ navigation }: Props) {
   const theme = useTheme();
   const { user, isSignedIn } = useAppAuth();
   const { user: clerkUser } = useUser();
+  const clerk = useClerk();
+  const convex = useConvex();
+  const [reasons, setReasons] = React.useState<string[]>([]);
   const { signOut } = useAuth();
   const { themeMode, setThemeMode, isDark, isSyncing } = useAppTheme();
 
@@ -84,6 +95,7 @@ export default function SettingsScreen({ navigation }: Props) {
 
   const handleOpenDeleteDialog = () => {
     setAccountDeletionError(null);
+    setReasons([]);
     setDeleteDialogVisible(true);
   };
 
@@ -97,7 +109,10 @@ export default function SettingsScreen({ navigation }: Props) {
   };
 
   const handleDeleteAccount = async () => {
-    if (!isSignedIn || !clerkUser) {
+    const session = clerk.session;
+    const sessionId = session?.id;
+    const id = clerkUser?.id;
+    if (!isSignedIn || !clerkUser || !session || !sessionId || !id || clerk.user?.id !== id || user?.clerkId !== id) {
       setAccountDeletionError('Sign in again before deleting your account.');
       return;
     }
@@ -106,6 +121,18 @@ export default function SettingsScreen({ navigation }: Props) {
     setAccountDeletionError(null);
 
     try {
+      const blockers = await deletionReasons(convex.url, session, api.users.accountDeletionCheck);
+      if (clerk.user?.id !== id || clerk.session?.id !== sessionId) {
+        setAccountDeletionError('Sign in again before deleting your account.');
+        return;
+      }
+      if (blockers.length) {
+        setReasons(blockers);
+        if (Platform.OS === 'ios') {
+          AccessibilityInfo.announceForAccessibility([blockedTitle + '.', ...blockers].join(' '));
+        }
+        return;
+      }
       const usedAppleSignIn = clerkUser.externalAccounts.some((account) =>
         account.provider.toLowerCase().includes('apple'),
       );
@@ -144,11 +171,7 @@ export default function SettingsScreen({ navigation }: Props) {
       const clerkError = error as {
         errors?: Array<{ longMessage?: string; message?: string }>;
       };
-      setAccountDeletionError(
-        clerkError.errors?.[0]?.longMessage ||
-          clerkError.errors?.[0]?.message ||
-          'Unable to delete your account. Sign in again and retry, or contact support.',
-      );
+      setAccountDeletionError(clerkError.errors?.[0]?.longMessage || clerkError.errors?.[0]?.message || deletionFailed);
     } finally {
       setIsDeletingAccount(false);
     }
@@ -240,12 +263,9 @@ export default function SettingsScreen({ navigation }: Props) {
                     style={[
                       styles.themeOption,
                       {
-                        backgroundColor: themeMode === mode
-                          ? theme.colors.primaryContainer
-                          : theme.colors.surfaceVariant,
-                        borderColor: themeMode === mode
-                          ? theme.colors.primary
-                          : 'transparent',
+                        backgroundColor:
+                          themeMode === mode ? theme.colors.primaryContainer : theme.colors.surfaceVariant,
+                        borderColor: themeMode === mode ? theme.colors.primary : 'transparent',
                       },
                     ]}
                     onPress={() => setThemeMode(mode)}
@@ -312,11 +332,7 @@ export default function SettingsScreen({ navigation }: Props) {
                   Receive order updates and messages
                 </Text>
               </View>
-                <Switch
-                  value={notifications}
-                  onValueChange={setNotifications}
-                color={theme.colors.primary}
-            />
+              <Switch value={notifications} onValueChange={setNotifications} color={theme.colors.primary} />
             </View>
           </Surface>
         </Animated.View>
@@ -540,19 +556,45 @@ export default function SettingsScreen({ navigation }: Props) {
           style={{ backgroundColor: theme.colors.surface }}
         >
           <Dialog.Title>
-            <View style={styles.deleteDialogTitle}>
-              <Icon name="alert-circle" size={24} color={theme.colors.error} />
-              <Text style={{ marginLeft: 8, fontSize: 20, fontWeight: '600', color: theme.colors.onSurface }}>
-                Delete Account
-              </Text>
-            </View>
+            {reasons.length ? (
+              <Text accessibilityRole="header">{blockedTitle}</Text>
+            ) : (
+              <View style={styles.deleteDialogTitle}>
+                <Icon name="alert-circle" size={24} color={theme.colors.error} />
+                <Text style={{ marginLeft: 8, fontSize: 20, fontWeight: '600', color: theme.colors.onSurface }}>
+                  Delete Account
+                </Text>
+              </View>
+            )}
           </Dialog.Title>
           <Dialog.Content>
-            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-              This permanently deletes your Gettitonline account and signs you out. This action cannot be undone.
-            </Text>
+            {reasons.length ? (
+              <View accessibilityLiveRegion="assertive">
+                {reasons.map((reason) => (
+                  <Text key={reason} style={{ marginBottom: 8 }}>
+                    {reason}
+                  </Text>
+                ))}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                  <Text>Need help? </Text>
+                  <Pressable accessibilityRole="link" accessibilityLabel="Contact support" onPress={handleSupport}>
+                    <Text style={{ color: theme.colors.primary, textDecorationLine: 'underline' }}>
+                      Contact support.
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                This permanently deletes your Gettitonline account and signs you out. This action cannot be undone.
+              </Text>
+            )}
             {accountDeletionError && (
-              <Text variant="bodySmall" style={[styles.deleteErrorText, { color: theme.colors.error }]}>
+              <Text
+                accessibilityRole="alert"
+                variant="bodySmall"
+                style={[styles.deleteErrorText, { color: theme.colors.error }]}
+              >
                 {accountDeletionError}
               </Text>
             )}
@@ -561,18 +603,20 @@ export default function SettingsScreen({ navigation }: Props) {
             <Button onPress={handleCloseDeleteDialog} disabled={isDeletingAccount}>
               Cancel
             </Button>
-            <Button
-              onPress={() => void handleDeleteAccount()}
-              loading={isDeletingAccount}
-              disabled={isDeletingAccount}
-              textColor={theme.colors.error}
-            >
-              Delete
-            </Button>
+            {!reasons.length && (
+              <Button
+                onPress={() => void handleDeleteAccount()}
+                loading={isDeletingAccount}
+                disabled={isDeletingAccount}
+                textColor={theme.colors.error}
+              >
+                Delete
+              </Button>
+            )}
           </Dialog.Actions>
         </Dialog>
       </Portal>
-      </View>
+    </View>
   );
 }
 

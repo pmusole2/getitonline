@@ -140,6 +140,9 @@ export function createDb(initial: Tables, indexes: Indexes = {}) {
         },
         take: async (count: number) => ordered().slice(0, count),
         first: async () => ordered()[0] ?? null,
+        async *[Symbol.asyncIterator]() {
+          yield* ordered();
+        },
         collect: async () => ordered(),
       };
       return builder;
