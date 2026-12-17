@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../../../../../convex/_generated/api";
-import { Id } from "../../../../../../../../convex/_generated/dataModel";
-import { useAuth } from "@/hooks/useAuth";
+import { useSubmission } from "@/components/disputes/shared";
+import { ReviewDecision, type Decision, type Listing } from "@/components/admin/ReviewDecision";
+import { Input } from "@/components/ui/input";
+import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
+import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,68 +26,75 @@ import { useAiActions } from "@/hooks/useAiActions";
 import { useAiConsentGate } from "@/hooks/useAiConsentGate";
 
 export default function ListingReviewPage() {
-  const { user, isLoading: authLoading } = useAuth();
-  const listings = useQuery(
-    api.products.getPendingReviewListings,
-    user?._id ? { reviewerId: user._id } : "skip"
-  );
+  const access = useAccountAccess();
+  const { user } = access;
+  if (access.status !== "ready" || !user)
+    return <AccountAccessNotice access={access} heading="Listing review" signInMessage="Sign in to review listings." />;
+  if (user.role !== "admin" && user.role !== "moderator")
+    return <Card><CardHeader><CardTitle>Access Restricted</CardTitle></CardHeader></Card>;
+  return <Queue key={user._id} user={user} />;
+}
+
+function Queue({ user }: { user: AccountUser }) {
+  const reviewerId = user._id;
+  const [status, setStatus] = useState<"pending_review" | "changes_requested">("pending_review");
+  const [search, setSearch] = useState("");
+  const [selected, select] = useState<Listing[]>([]);
+  const [draft, setDraft] = useState<{ rows: Listing[]; bulk: boolean } | null>(null);
+  const { busy, run, notice, setNotice } = useSubmission();
+  const client = useConvex();
+  const bulkReview = useMutation(api.products.bulkReviewListings);
+  const listings = useQuery(api.products.getPendingReviewListings, { reviewerId, status });
+  const visible = listings?.filter(r => [r.title, r.description, r.seller?.displayName, r.category?.name]
+    .some(field => field?.toLowerCase().includes(search.trim().toLowerCase())));
+  const versions = new Map(visible?.map(r => [r._id, r.updatedAt]));
+  const retained = selected.filter(r => versions.has(r._id));
+  if (visible && retained.length !== selected.length) select(retained);
   const reviewListing = useMutation(api.products.reviewListing);
   const [runningAiFor, setRunningAiFor] = useState<string | null>(null);
   const ai = useAiActions();
   const aiGate = useAiConsentGate(ai.subject);
-  type ReviewListing = NonNullable<typeof listings>[number];
 
-  if (
-    authLoading ||
-    ((user?.role === "admin" || user?.role === "moderator") &&
-      listings === undefined)
-  ) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-96 w-full" />
-      </div>
-    );
+  function open(rows: Listing[], bulk: boolean) {
+    setNotice("");
+    setDraft({ rows, bulk });
   }
 
-  if (user?.role !== "admin" && user?.role !== "moderator") {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Access Restricted</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">
-          Only Super Admins and Reviewer-Approvers can review listings.
-        </CardContent>
-      </Card>
-    );
+  function submit(args: Decision) {
+    if (!draft) return;
+    const { rows, bulk } = draft;
+    void run(async current => {
+      // Query individual products because the subscribed queue can be served from cache.
+      const latest = await Promise.all(rows.map(r => client.query(api.products.getProduct, { productId: r._id })));
+      if (!current()) return;
+      const stale = rows.filter((r, i) => !versions.has(r._id) || versions.get(r._id) !== r.updatedAt ||
+        r.status !== status || latest[i]?.status !== status ||
+        latest[i]?.updatedAt !== r.updatedAt || latest[i]?._id !== r._id);
+      if (stale.length) {
+        setNotice("Nothing submitted. Changed or unavailable — " + stale.map(r => r.title).join(", "));
+        select([]);
+        setDraft(null);
+        return;
+      }
+      let message;
+      if (bulk) {
+        const result = await bulkReview({ reviewerId, productIds: rows.map(r => r._id), ...args });
+        const skipped = rows.filter(r => !result.updatedProductIds.includes(r._id));
+        message = "Updated " + result.updatedCount + " of " + rows.length + "." +
+          (skipped.length ? " Skipped — " + skipped.map(r => r.title).join(", ") : "");
+      } else {
+        const result = await reviewListing({ reviewerId, productId: rows[0]._id, ...args });
+        if (result?._id !== rows[0]._id) throw Error();
+        message = "Review saved for " + rows[0].title + ".";
+      }
+      if (!current()) return;
+      setNotice(message);
+      select(previous => previous.filter(r => !rows.some(item => item._id === r._id)));
+      setDraft(null);
+    }, "Review unconfirmed. Check the queue before retrying.");
   }
 
-  const handleReview = async (
-    productId: string,
-    decision: "approved" | "changes_requested" | "rejected" | "suspended"
-  ) => {
-    try {
-      await reviewListing({
-        productId: productId as Id<"products">,
-        reviewerId: user._id,
-        decision,
-        reviewNotes:
-          decision === "changes_requested"
-            ? "Please improve listing accuracy or image quality and resubmit."
-            : decision === "rejected"
-              ? "Listing rejected because it does not meet Gettitonline publishing standards."
-            : undefined,
-      });
-      toast.success("Listing review updated.");
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to review listing";
-      toast.error(message);
-    }
-  };
-
-  const handleAiModeration = async (listing: ReviewListing) => {
+  const handleAiModeration = async (listing: Listing) => {
     if (!user) {
       return;
     }
@@ -133,13 +143,29 @@ export default function ListingReviewPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Pending Review</CardTitle>
+          <CardTitle>Review queue</CardTitle>
+          <div className="flex flex-wrap items-center gap-3">
+            <select aria-label="Review status" className="rounded-md border bg-background p-2"
+              value={status} onChange={e => { setStatus(e.target.value as typeof status); select([]); }}>
+              <option value="pending_review">Pending review</option>
+              <option value="changes_requested">Changes requested</option>
+            </select>
+            <Input aria-label="Search listings" className="max-w-xs" placeholder="Search listings"
+              value={search} onChange={e => setSearch(e.target.value)}/>
+            <Button disabled={!retained.length || busy} onClick={() => open(retained, true)}>
+              {"Review selected (" + retained.length + ")"}
+            </Button>
+          </div>
+          {!draft && <p role="status">{notice}</p>}
+          {draft && <ReviewDecision {...draft} busy={busy} notice={notice} submit={submit}
+            close={() => { setDraft(null); setNotice(""); }}/> }
         </CardHeader>
         <CardContent>
-          {listings && listings.length > 0 ? (
+          {!visible ? <Skeleton className="h-48" /> : visible.length > 0 ? (
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead>Select</TableHead>
                   <TableHead>Listing</TableHead>
                   <TableHead>Store</TableHead>
                   <TableHead>Status</TableHead>
@@ -148,8 +174,13 @@ export default function ListingReviewPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {listings.map((listing) => (
+                {visible.map((listing) => (
                   <TableRow key={listing._id} id={`listing-${listing._id}`} className="scroll-mt-20 target:bg-accent">
+                    <TableCell>
+                      <input type="checkbox" aria-label={"Select " + listing.title}
+                        checked={retained.some(r => r._id === listing._id)}
+                        onChange={e => select(e.target.checked ? [...retained, listing] : retained.filter(r => r._id !== listing._id))}/>
+                    </TableCell>
                     <TableCell>
                       <div>
                         <p className="font-medium">{listing.title}</p>
@@ -187,12 +218,7 @@ export default function ListingReviewPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => handleReview(listing._id, "approved")}
-                        >
-                          Approve
-                        </Button>
+                        <Button size="sm" onClick={() => open([listing], false)}>Review</Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -200,29 +226,6 @@ export default function ListingReviewPage() {
                           onClick={() => void handleAiModeration(listing)}
                         >
                           {runningAiFor === listing._id ? "Running AI..." : "Run AI Check"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            handleReview(listing._id, "changes_requested")
-                          }
-                        >
-                          Request Changes
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => handleReview(listing._id, "rejected")}
-                        >
-                          Reject
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleReview(listing._id, "suspended")}
-                        >
-                          Suspend
                         </Button>
                       </div>
                     </TableCell>
@@ -232,7 +235,7 @@ export default function ListingReviewPage() {
             </Table>
           ) : (
             <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-              No pending listings.
+              No matching listings.
             </div>
           )}
         </CardContent>

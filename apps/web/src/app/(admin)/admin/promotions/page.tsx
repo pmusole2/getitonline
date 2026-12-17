@@ -6,6 +6,7 @@ import { api } from "../../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
+import { Deals } from "@/components/admin/AdminEditors";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -382,6 +383,8 @@ function AdminPromotionsPageContent({ user }: { user: AccountUser }) {
           Manage promo codes and merchandising banners.
         </p>
       </div>
+
+      <Deals adminId={user._id} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

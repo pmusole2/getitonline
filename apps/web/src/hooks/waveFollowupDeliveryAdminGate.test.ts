@@ -1,3 +1,4 @@
+import { resolveAccountAccess } from "../../../../packages/shared/src/utils/accountAccess";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
@@ -51,6 +52,7 @@ function open(initial: Props) {
   };
   const harness = createHarness({
     controls,
+    packages: { "@gettitonline/shared": withFallback({ resolveAccountAccess }) },
     aliases: { "@/": file("apps/web/src") },
     files: {
       [file("apps/web/src/hooks/useAuth.ts")]: withFallback({
