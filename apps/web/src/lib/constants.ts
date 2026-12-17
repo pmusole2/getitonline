@@ -134,6 +134,8 @@ export const ROUTES = {
   WALLET: "/wallet",
   FAVORITES: "/favorites",
   PROFILE: "/profile",
+  EDIT_PROFILE: "/profile/edit",
+  SETTINGS: "/settings",
 
   // Admin
   ADMIN_DASHBOARD: "/admin",

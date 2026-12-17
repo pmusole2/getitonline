@@ -157,7 +157,7 @@ describe("web AI consent storage failures", () => {
     const storage = installLocalStorage();
     storage.failWrites = true;
 
-    await acceptAiConsent(browserStore, subject);
+    await acceptAiConsent(browserStore, subject, "dispute");
 
     assert.equal(
       storage.values.has(aiConsentStorageKey(subject)),
@@ -173,7 +173,7 @@ describe("web AI consent storage failures", () => {
 
   it("an acceptance written to storage is still read back as current consent", async () => {
     installLocalStorage();
-    await acceptAiConsent(browserStore, subject);
+    await acceptAiConsent(browserStore, subject, "dispute");
 
     assert.equal(await hasCurrentAiConsent(browserStore, subject), true);
   });

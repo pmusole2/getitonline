@@ -1,3 +1,4 @@
+import { acceptAiConsent, revokeAiConsent } from "./aiConsentGate";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -10,7 +11,6 @@ import { api } from "../../../../convex/_generated/api";
 import {
   aiConsentStorageKey,
   GUEST_SESSION_STORAGE_KEY,
-  recordAiConsent,
   type AiSubject,
   type KeyValueStore,
 } from "../../../../packages/shared/src/index";
@@ -115,7 +115,7 @@ async function renderWebActions(options: {
   controls.auth = { userId: options.userId };
   const memory = browserMemory();
   for (const subject of options.consentedFor) {
-    await recordAiConsent(memory.store, subject);
+    await acceptAiConsent(memory.store, subject, "dispute");
   }
   const calls: ActionCall[] = [];
   // The real consent gate, with only its browser store replaced. The decision the hook uses is the real one.
@@ -281,6 +281,25 @@ describe("web useAiActions stale-subject guards", () => {
     const result = await fresh.visualSearch({ imageDataUrl: IMAGE });
 
     assert.equal(result.query, "red shoes");
+    assert.deepEqual(
+      web.calls.map((call) => call.action),
+      ["visualSearch"],
+    );
+  });
+
+  it("an image grant admits search alone and revocation stops the next request", async () => {
+    const web = await renderWebActions({ userId: "clerk_a", consentedFor: [] });
+    await acceptAiConsent(web.memory.store, "account:clerk_a", "image_search");
+    await web.actions().visualSearch({ imageDataUrl: IMAGE });
+    await assert.rejects(
+      web.actions().moderateListing({ productId: "products_1" }),
+      rejectsWith("consent_required"),
+    );
+    await revokeAiConsent(web.memory.store, "account:clerk_a");
+    await assert.rejects(
+      web.actions().visualSearch({ imageDataUrl: IMAGE }),
+      rejectsWith("consent_required"),
+    );
     assert.deepEqual(
       web.calls.map((call) => call.action),
       ["visualSearch"],

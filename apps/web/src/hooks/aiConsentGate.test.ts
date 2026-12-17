@@ -25,7 +25,7 @@ function memoryStore(): KeyValueStore & { values: Map<string, string> } {
 
 test("account A's acceptance lets A through and does not let account B through", async () => {
   const store = memoryStore();
-  await acceptAiConsent(store, "account:clerk_a" as AiSubject);
+  await acceptAiConsent(store, "account:clerk_a" as AiSubject, "dispute");
 
   assert.equal(await decideAiConsent(store, "account:clerk_a"), "allowed");
   assert.equal(await decideAiConsent(store, "account:clerk_b"), "prompt");
@@ -38,7 +38,7 @@ test("account A's acceptance lets A through and does not let account B through",
 
 test("a guest's acceptance does not carry over to a signed-in account", async () => {
   const store = memoryStore();
-  await acceptAiConsent(store, "guest");
+  await acceptAiConsent(store, "guest", "dispute");
 
   assert.equal(await decideAiConsent(store, "guest"), "allowed");
   assert.equal(await decideAiConsent(store, "account:clerk_a"), "prompt");

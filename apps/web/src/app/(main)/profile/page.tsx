@@ -145,6 +145,10 @@ export default function ProfilePage() {
                   Member since {format(user.createdAt, "MMMM yyyy")}
                 </p>
 
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <Button asChild><Link href={ROUTES.EDIT_PROFILE}>Edit Profile</Link></Button>
+                  <Button asChild variant="outline"><Link href={ROUTES.SETTINGS}>Settings</Link></Button>
+                </div>
                 <Separator className="my-4" />
 
                 <div className="grid grid-cols-3 gap-4 w-full text-center">

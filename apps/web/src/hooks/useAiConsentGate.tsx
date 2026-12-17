@@ -30,7 +30,7 @@ export function useAiConsentGate(subject: AiSubject) {
       run: () => Promise<void>,
       onDecline: () => void,
     ): Promise<void> => {
-      if ((await decideAiConsent(browserStore, subject)) === "allowed") {
+      if ((await decideAiConsent(browserStore, subject, feature)) === "allowed") {
         await run();
         return;
       }
@@ -42,8 +42,8 @@ export function useAiConsentGate(subject: AiSubject) {
   const accept = async () => {
     const current = pending;
     setPending(null);
-    if (current === null) return;
-    await acceptAiConsent(browserStore, current.subject);
+    if (current === null || current.subject !== subject) return;
+    await acceptAiConsent(browserStore, current.subject, current.feature);
     await current.run();
   };
 
@@ -55,7 +55,7 @@ export function useAiConsentGate(subject: AiSubject) {
 
   const consentDialog = (
     <AiConsentDialog
-      open={pending !== null}
+      open={pending?.subject === subject}
       feature={pending?.feature ?? "image_search"}
       onAccept={() => {
         // The action reports its own failures. This only keeps the discarded promise from rejecting.

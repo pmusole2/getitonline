@@ -96,7 +96,7 @@ test("the consent gate checks consent before running and stores acceptance for t
   assert.match(consentGate, /decideAiConsent\(/);
   assert.match(
     consentGate,
-    /acceptAiConsent\(browserStore, current\.subject\)/,
+    /acceptAiConsent\(browserStore, current\.subject, current\.feature\)/,
   );
 });
 
