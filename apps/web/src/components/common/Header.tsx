@@ -50,7 +50,7 @@ import {
   canManageListings,
 } from "@/lib/roles";
 
-export function Header() {
+export function Header({ children }: { children?: React.ReactNode }) {
   const pathname = usePathname();
   const { isLoading, isSignedIn, syncFailed, user, clerkUser, signOut } = useAuth();
   const { summary: guestCartSummary } = useGuestCart();
@@ -141,7 +141,8 @@ export function Header() {
         </div>
 
         {/* Right Side Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
+          {(accountReady || (!isLoading && !isSignedIn)) && children}
           <Button variant="ghost" size="icon" asChild className="relative">
             <Link href={ROUTES.CART}>
               <ShoppingCart className="h-5 w-5" />
