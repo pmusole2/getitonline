@@ -8,7 +8,14 @@ export type CheckoutSelectors = Pick<
   | "pickupPointId"
   | "promoCode"
   | "loyaltyPoints"
-> & { source: "cart" };
+> &
+  (
+    | { source: "cart" }
+    | {
+        source: "pending_orders";
+        orderIds: [NonNullable<CheckoutQuote["orderIds"]>[number]];
+      }
+  );
 export type CheckoutQuoteResult = FunctionReturnType<
   typeof api.checkoutQuote.quoteCheckout
 >;
@@ -27,6 +34,11 @@ export interface CheckoutRecord {
   version: 1;
   kind: "wallet_purchase" | "checkout_collection";
   requestId: string;
+  // Old cart records have no source. Pending orders also bind reload proof to the approved snapshot.
+  source?: "pending_orders";
+  orderId?: string;
+  amountCents?: number;
+  quoteKey?: string;
 }
 
 // Native Storage is synchronous. Awaiting this boundary also supports hosts that defer persistence;
@@ -67,9 +79,6 @@ export function parseCheckoutRecord(raw: string): CheckoutRecord | null {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return null;
     }
-    if (Object.keys(value).sort().join(",") !== "kind,requestId,version") {
-      return null;
-    }
     if (
       !("version" in value) ||
       value.version !== 1 ||
@@ -86,7 +95,39 @@ export function parseCheckoutRecord(raw: string): CheckoutRecord | null {
       return null;
     }
 
-    return { version: 1, kind: value.kind, requestId: value.requestId };
+    const keys = Object.keys(value).sort().join(",");
+    const record: CheckoutRecord = {
+      version: 1,
+      kind: value.kind,
+      requestId: value.requestId,
+    };
+    if (keys === "kind,requestId,version") {
+      return record;
+    }
+    if (
+      keys !== "amountCents,kind,orderId,quoteKey,requestId,source,version" ||
+      !("source" in value) ||
+      value.source !== "pending_orders" ||
+      !("orderId" in value) ||
+      typeof value.orderId !== "string" ||
+      !value.orderId.trim() ||
+      !("quoteKey" in value) ||
+      typeof value.quoteKey !== "string" ||
+      !value.quoteKey.trim() ||
+      !("amountCents" in value) ||
+      typeof value.amountCents !== "number" ||
+      !Number.isSafeInteger(value.amountCents) ||
+      value.amountCents < 0
+    ) {
+      return null;
+    }
+    return {
+      ...record,
+      source: value.source,
+      orderId: value.orderId,
+      quoteKey: value.quoteKey,
+      amountCents: value.amountCents,
+    };
   } catch {
     return null;
   }
@@ -129,7 +170,9 @@ export function normalizeCheckoutSelectors(
   }
 
   return {
-    source: value.source,
+    ...(value.source === "pending_orders"
+      ? { source: value.source, orderIds: value.orderIds }
+      : { source: value.source }),
     shippingAddress,
     ...(value.deliveryMethodId
       ? { deliveryMethodId: value.deliveryMethodId }
@@ -182,7 +225,12 @@ function matchesCheckout(
   if (
     status.requestId !== record.requestId ||
     status.kind !== record.kind ||
-    status.source !== "cart"
+    status.source !== (record.source ?? "cart") ||
+    (record.source === "pending_orders" &&
+      (status.orderIds.length !== 1 ||
+        status.orderIds[0] !== record.orderId ||
+        status.amountCents !== record.amountCents ||
+        status.quoteKey !== record.quoteKey))
   ) {
     return false;
   }

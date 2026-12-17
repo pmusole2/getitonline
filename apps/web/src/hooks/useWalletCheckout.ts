@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ConvexError } from "convex/values";
 import { useConvex, useQueries } from "convex/react";
 import {
   checkoutPayerPhoneValid,
@@ -44,6 +45,31 @@ export interface WalletCheckoutOptions {
   storage?: CheckoutStorage;
 }
 
+// Only errors from the initiation call qualify. These are rejected before
+// provider transport and before commit (including rolled-back mutations).
+function denialReason(error: unknown): string | null {
+  if (!(error instanceof ConvexError)) {
+    return null;
+  }
+  const code: unknown = error.data?.code;
+  switch (code) {
+    case "order_overlap":
+      return "Another payment covers this order. Check your orders before paying again (order_overlap).";
+    case "not_started":
+      return "The payment provider is unavailable. Try later (not_started).";
+    case "payments_disabled":
+      return "Payments are temporarily unavailable (payments_disabled).";
+    case "loyalty_invalid":
+      return "Check your available loyalty points (loyalty_invalid).";
+    case "order_not_pending":
+      return "This order is no longer awaiting payment.";
+    case "insufficient_funds":
+      return "Your wallet balance no longer covers this payment.";
+    default:
+      return null;
+  }
+}
+
 interface Retained {
   record: CheckoutRecord;
   raw: string;
@@ -69,6 +95,7 @@ interface View {
   busy: boolean;
   retained: Retained | null;
   error: string | null;
+  completed?: CheckoutRecord;
   outcome: "idle" | "held" | "success" | "mismatch";
   status: CheckoutStatus | undefined;
 }
@@ -141,11 +168,17 @@ export function useWalletCheckout(
   const { deliveryMethodId, pickupPointId, promoCode, loyaltyPoints } =
     options.selectors ?? {};
   const source = options.selectors?.source;
+  const orderId =
+    options.selectors?.source === "pending_orders"
+      ? options.selectors.orderIds[0]
+      : undefined;
   const selectors = useMemo(
     () =>
       source
         ? normalizeCheckoutSelectors({
-            source,
+            ...(source === "pending_orders"
+              ? { source, orderIds: [orderId!] }
+              : { source }),
             shippingAddress: { street, city, province, country, phone },
             deliveryMethodId,
             pickupPointId,
@@ -155,6 +188,7 @@ export function useWalletCheckout(
         : null,
     [
       source,
+      orderId,
       street,
       city,
       province,
@@ -171,25 +205,39 @@ export function useWalletCheckout(
     options.cartIdentity,
     options.mergeReady,
   ]);
+  const requestId = view.retained?.record.requestId;
   const requests = useMemo(() => {
     const next: Parameters<typeof useQueries>[0] = {};
     if (owner && selectors && options.mergeReady) {
       next.quote = { query: api.checkoutQuote.quoteCheckout, args: selectors };
     }
 
+    if (owner && requestId) {
+      next.status = {
+        query: api.paymentReconciliation.getStatus,
+        args: { requestId },
+      };
+    }
     return next;
-  }, [owner, selectors, options.mergeReady]);
+  }, [owner, selectors, options.mergeReady, requestId]);
   const results = useQueries(requests);
   const result: CheckoutQuoteResult | Error | undefined = results.quote;
   const liveQuote: CheckoutQuote | null =
     result && !(result instanceof Error) && result.ok === true
       ? result.quote
       : null;
-  const quote =
+  const candidate =
     replacement?.selection === selection &&
     replacement.previousKey === liveQuote?.quoteKey
       ? replacement.quote
       : liveQuote;
+  const quote =
+    candidate &&
+    candidate.source === source &&
+    (source !== "pending_orders" ||
+      (candidate.orderIds?.length === 1 && candidate.orderIds[0] === orderId))
+      ? candidate
+      : null;
   const balance = walletBalanceCents(options.balance);
   const mobile = options.mobileMoney;
   const operator = mobile?.operator;
@@ -476,7 +524,11 @@ export function useWalletCheckout(
             current(target) &&
             target.work === work
           ) {
-            publish(target, { outcome: "success", error: null });
+            publish(target, {
+              outcome: "success",
+              completed: retained.record,
+              error: null,
+            });
           }
         }
       } catch {
@@ -562,6 +614,48 @@ export function useWalletCheckout(
     // The session owns this one bounded recovery read; selectors/availability do not restart it.
   }, [convex, owner, storage, key, current, publish, observe]);
 
+  // A push is a wake-up, never authority to retire. Reuse the same bounded
+  // verification as reload. Defer pushes received during initiation or refresh.
+  const live: CheckoutStatus | Error | undefined = results.status;
+  const seen = useRef<CheckoutStatus | undefined>(undefined);
+  useEffect(() => {
+    const retained = view.retained;
+    if (
+      !current(session) ||
+      !retained ||
+      session.retained !== retained ||
+      session.work ||
+      !view.loaded ||
+      view.busy ||
+      !live ||
+      live instanceof Error ||
+      live === seen.current ||
+      (live.result === "found" && live.requestId !== requestId)
+    ) {
+      return;
+    }
+    seen.current = live;
+    const work = {};
+    session.work = work;
+    publish(session, { busy: true });
+    void observe(session, work, retained, false).finally(() => {
+      if (current(session) && session.work === work) {
+        session.work = null;
+        publish(session, { busy: false });
+      }
+    });
+  }, [
+    current,
+    live,
+    observe,
+    publish,
+    requestId,
+    session,
+    view.busy,
+    view.loaded,
+    view.retained,
+  ]);
+
   function approve(): void {
     if (
       !current(session) ||
@@ -622,6 +716,12 @@ export function useWalletCheckout(
       const record = createCheckoutRecord(
         destination ? "checkout_collection" : "wallet_purchase",
       );
+      if (approvedSelectors.source === "pending_orders") {
+        record.source = approvedSelectors.source;
+        record.orderId = approvedSelectors.orderIds[0];
+        record.amountCents = approvedQuote.totalAmountCents;
+        record.quoteKey = approvedQuote.quoteKey;
+      }
       retained = {
         record,
         raw: JSON.stringify(record),
@@ -675,21 +775,40 @@ export function useWalletCheckout(
         requestId: record.requestId,
         expectedQuoteKey: approvedQuote.quoteKey,
       };
-      const result = destination
-        ? await convex.action(
-            api.checkoutCollection.initiateCheckoutCollection,
-            { ...request, ...destination },
-          )
-        : await convex.mutation(
-            api.paymentOperations.purchaseWithWallet,
-            request,
-          );
+      let result;
+      try {
+        result = destination
+          ? await convex.action(
+              api.checkoutCollection.initiateCheckoutCollection,
+              { ...request, ...destination },
+            )
+          : await convex.mutation(
+              api.paymentOperations.purchaseWithWallet,
+              request,
+            );
+      } catch (error) {
+        const reason = denialReason(error);
+        if (!reason) {
+          throw error;
+        }
+        if (
+          owns(target, work, retained) &&
+          (await retire(target, work, retained, false)) === "retired"
+        ) {
+          publish(target, { outcome: "idle", error: reason });
+        }
+        return;
+      }
       if (!owns(target, work, retained)) {
         return;
       }
       target.approval = null;
       setApproval(null);
-      if (!result.ok) {
+      if (
+        result.ok === false &&
+        result.code === "quote_mismatch" &&
+        result.quote?.quoteKey
+      ) {
         if (
           (await retire(target, work, retained, false)) === "retired" &&
           current(target) &&
@@ -710,6 +829,9 @@ export function useWalletCheckout(
           });
         }
         return;
+      }
+      if (result.ok !== true) {
+        throw new Error("Unverified initiation");
       }
       retained.expected = {
         quoteKey: approvedQuote.quoteKey,
