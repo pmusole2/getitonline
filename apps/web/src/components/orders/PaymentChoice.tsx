@@ -40,13 +40,15 @@ export function usePaymentChoice(phone?: string) {
 
 export function MobileMoneyFields({
   choice,
+  label = "Payer phone number",
 }: {
+  label?: string;
   choice: ReturnType<typeof usePaymentChoice>;
 }) {
   const { payer, setPayer, provider, setProvider } = choice;
   return (
     <>
-      <Label htmlFor="payer">Payer phone number</Label>
+      <Label htmlFor="payer">{label}</Label>
       <Input
         id="payer"
         type="tel"

@@ -7,6 +7,8 @@ import { api } from "../../../../convex/_generated/api";
 import { browserCheckoutStorage, walletBalanceCents, type CheckoutStatus } from "../lib/walletCheckoutState";
 import { checkoutPayerPhoneValid, type MobileMoneyProvider } from "@gettitonline/shared";
 
+import { useWalletDestinations, type Destination } from "./useWalletDestinations";
+
 type Kind = "top_up_collection" | "withdrawal_transfer";
 type RecordData = { version: 1; kind: Kind; requestId: string };
 type Status = CheckoutStatus | Error | undefined;
@@ -72,8 +74,42 @@ function denied(error: unknown) {
   }
 }
 
+// Withdrawal-specific pre-claim denials. Transport and accounting failures stay held.
+function withdrawalDenied(error: unknown) {
+  if (!(error instanceof ConvexError)) return;
+  switch (error.data?.code) {
+    case "wallet_duplicate":
+    case "wallet_malformed":
+      return "Your wallet needs review. Contact support.";
+    case "wallet_missing":
+      return "Create a wallet before withdrawing.";
+    case "wallet_frozen":
+      return "Your wallet is frozen.";
+    case "wallet_inactive":
+      return "Your wallet is inactive.";
+    case "insufficient_funds":
+      return "Your available balance is too low.";
+    case "account_not_found":
+    case "account_unverified":
+    case "invalid_destination":
+      return "Check your saved destination and review it again.";
+    case "invalid_request":
+    case "invalid_amount":
+      return "Check your withdrawal details and amount.";
+    case "payments_disabled":
+    case "not_started":
+      return "Payments are temporarily unavailable.";
+  }
+}
+
 // Mounted beneath the account key. Storage mutations are synchronous inside the account lock.
-export function useWalletOperation(owner: string, enabled: boolean) {
+export function useWalletOperation(
+  owner: string,
+  enabled: boolean,
+  balance: number | null,
+  current: () => boolean,
+) {
+  const destinations = useWalletDestinations(current);
   const key = "@gettit/web-wallet-operation/v1/" + encodeURIComponent(owner);
   const client = useConvex();
   const [record, setRecord] = useState<ReturnType<typeof read>>();
@@ -100,9 +136,9 @@ export function useWalletOperation(owner: string, enabled: boolean) {
     checked && checked.raw === record?.raw && checked.live === live ? checked.value : live,
   );
   const session = useMemo(() => ({ key, client, active: false, running: false }), [key, client]);
-  const latest = useRef({ enabled, state, live });
+  const latest = useRef({ enabled, state, live, balance });
   useLayoutEffect(() => {
-    latest.current = { enabled, state, live };
+    latest.current = { enabled, state, live, balance };
   });
   useLayoutEffect(() => {
     session.active = true;
@@ -125,55 +161,96 @@ export function useWalletOperation(owner: string, enabled: boolean) {
   }, [key, session]);
 
   async function run(work: () => Promise<void>) {
-    if (!session.active || session.running) return;
+    if (!session.active || !current() || session.running) return;
     session.running = true;
     setBusy(true);
     setError("");
     try {
       await work();
     } catch {
-      if (session.active)
+      if (session.active && current())
         setError("Could not verify the request. Check browser storage or contact support before trying again.");
     } finally {
       session.running = false;
-      if (session.active) setBusy(false);
+      if (session.active && current()) setBusy(false);
     }
   }
 
   function topUp(amount: string, phone: string, operator: MobileMoneyProvider) {
     const amountCents = topUpCents(amount);
     if (record !== null || !enabled || !amountCents || !checkoutPayerPhoneValid(phone)) return;
+    return send(amountCents, { phone, operator });
+  }
+
+  function withdraw(amountCents: number, account: Destination) {
+    if (
+      record !== null ||
+      !enabled ||
+      balance === null ||
+      amountCents > balance ||
+      !Number.isSafeInteger(amountCents) ||
+      amountCents <= 0 ||
+      walletBalanceCents(amountCents / 100) !== amountCents
+    )
+      return;
+    return send(amountCents, { account });
+  }
+
+  function send(
+    amountCents: number,
+    target: { account: Destination } | { phone: string; operator: MobileMoneyProvider },
+  ) {
+    const ready = () => session.active && current() && latest.current.enabled;
     return run(async () => {
       await navigator.locks.request(key, async () => {
-        if (!session.active || !latest.current.enabled) return;
+        if (!ready()) return;
         const existing = read(key);
         if (existing) return setRecord(existing);
+        if ("account" in target) {
+          const matches = await destinations.verify(target.account);
+          if (!ready()) return;
+          if (!matches) return setError("Destination changed or unavailable. Review it again before withdrawing.");
+          if (latest.current.balance === null || amountCents > latest.current.balance)
+            return setError("Check your available balance and review the withdrawal again.");
+        }
         const requestId = "wallet_" + crypto.randomUUID();
         const raw = JSON.stringify({
           version: 1,
-          kind: "top_up_collection",
+          kind: "account" in target ? "withdrawal_transfer" : "top_up_collection",
           requestId,
         });
         browserCheckoutStorage.setItem(key, raw);
         const saved = read(key);
         if (saved?.raw !== raw) throw new Error("Recovery changed");
         setRecord(saved);
+        let reason: string | undefined;
         try {
-          await client.action(api.providerOperations.initiateTopUpCollection, {
-            requestId,
-            amountCents,
-            phone,
-            operator,
-          });
-        } catch (error) {
-          const reason = denied(error);
-          if (!reason) return;
-          // A late refusal can retire only its own bytes, even after navigation.
-          browserCheckoutStorage.removeItem(key, raw);
-          if (session.active) {
-            setRecord(null);
-            setError(reason);
+          if ("account" in target) {
+            const result = await client.action(api.providerOperations.initiateWithdrawal, {
+              requestId,
+              amountCents,
+              paymentAccountId: target.account.accountId,
+              expectedDestinationKey: target.account.destinationKey,
+            });
+            if (result.ok === false && result.code === "destination_mismatch")
+              reason = "Destination changed. Reload your destinations and review again.";
+          } else {
+            await client.action(api.providerOperations.initiateTopUpCollection, {
+              requestId,
+              amountCents,
+              ...target,
+            });
           }
+        } catch (error) {
+          reason = "account" in target ? withdrawalDenied(error) : denied(error);
+        }
+        if (!reason) return;
+        // A late refusal can retire only its own bytes, even after navigation.
+        browserCheckoutStorage.removeItem(key, raw);
+        if (session.active && current()) {
+          setRecord(null);
+          setError(reason);
+          if ("account" in target) await destinations.retry();
         }
       });
     });
@@ -188,7 +265,7 @@ export function useWalletOperation(owner: string, enabled: boolean) {
       const value = await client.action(api.paymentReconciliation.refresh, {
         requestId: record.requestId,
       });
-      if (session.active && latest.current.live === live && read(key)?.raw === record.raw)
+      if (session.active && current() && latest.current.live === live && read(key)?.raw === record.raw)
         setChecked({ raw: record.raw, live, value });
     });
   }
@@ -197,12 +274,12 @@ export function useWalletOperation(owner: string, enabled: boolean) {
     if (!record || (state !== "completed" && state !== "failed")) return;
     return run(async () => {
       await navigator.locks.request(key, () => {
-        if (!session.active || latest.current.state !== state) return;
+        if (!session.active || !current() || latest.current.state !== state) return;
         browserCheckoutStorage.removeItem(key, record.raw);
         setRecord(null);
       });
     });
   }
 
-  return { record, state, error, busy, topUp, check, dismiss } as const;
+  return { record, state, error, busy, topUp, withdraw, destinations, check, dismiss } as const;
 }
