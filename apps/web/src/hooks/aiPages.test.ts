@@ -20,9 +20,9 @@ const consentGate = read("apps/web/src/hooks/useAiConsentGate.tsx");
 const consentDialog = read("apps/web/src/components/ai/AiConsentDialog.tsx");
 
 test("both search entry points use the guarded image search", () => {
-  for (const route of ["page", "search/page"]) {
-    assert.match(read(`apps/web/src/app/(main)/${route}.tsx`), /<ImageSearch/);
-  }
+  assert.match(read("apps/web/src/app/(main)/page.tsx"), /<ImageSearch/);
+  assert.match(read("apps/web/src/app/(main)/search/page.tsx"), /<Discovery search/);
+  assert.match(read("apps/web/src/components/product/Discovery.tsx"), /<ImageSearch/);
 });
 
 test("both web callers use the AI actions behind the consent gate", () => {
