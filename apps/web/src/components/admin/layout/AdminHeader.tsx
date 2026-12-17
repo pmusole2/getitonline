@@ -13,10 +13,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Menu, LogOut, User, Store, Moon, Sun } from "lucide-react";
+import { Menu, LogOut, Settings, User, Store, Moon, Sun } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { getRoleLabel } from "@/lib/roles";
-import { useTheme } from "next-themes";
+import { useAccountTheme } from "@/providers/ThemeProvider";
 
 interface AdminHeaderProps {
   readonly user: AccountUser;
@@ -25,7 +25,7 @@ interface AdminHeaderProps {
 }
 
 export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setMode, saving } = useAccountTheme();
 
   return (
     <header className="flex h-16 items-center justify-between border-b bg-background px-4 lg:px-6">
@@ -53,7 +53,8 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          disabled={saving}
+          onClick={() => setMode(resolvedTheme === "dark" ? "light" : "dark")}
         >
           <Sun className="h-5 w-5 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
           <Moon className="absolute h-5 w-5 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
@@ -99,6 +100,12 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
               <Link href={ROUTES.PROFILE}>
                 <User className="mr-2 h-4 w-4" />
                 Profile
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href={ROUTES.SETTINGS}>
+                <Settings className="mr-2 h-4 w-4" />
+                Settings
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator />

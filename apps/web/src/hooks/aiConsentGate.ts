@@ -1,56 +1,69 @@
-// The web's AI consent gate, as pure functions over a key-value store. Consent is scoped to one subject: a signed-in
-// account or a guest. An acceptance for one subject never allows another, and an older disclosure version prompts again.
-// A browser store that cannot be read or written (private mode, a full quota) never throws out of the gate: an unreadable
-// record prompts again, and an acceptance that cannot be stored holds for the rest of this page session.
 import {
-  hasCurrentAiConsent,
-  recordAiConsent,
+  aiConsentStorageKey,
+  createAiConsentRecord,
+  isAiConsentRecordForSubject,
   type AiSubject,
   type KeyValueStore,
 } from "../../../../packages/shared/src/index";
+import type { AiConsentFeature } from "../components/ai/AiConsentDialog";
 
 export type AiConsentDecision = "allowed" | "prompt";
+export const disclosures = ["dispute", "image_search", "listing_moderation"] as const;
+const fallback = new WeakMap<KeyValueStore, Set<string>>();
+const changes = "gettitonline-consent";
+function keyFor(subject: AiSubject, feature: AiConsentFeature) {
+  const base = aiConsentStorageKey(subject);
+  return feature === "dispute" ? base : base + "." + feature;
+}
 
-const sessionAcceptances = new WeakMap<KeyValueStore, Set<AiSubject>>();
+// Only failed writes live in memory. Successful writes are always re-read, including after another tab revokes.
+async function accepted(store: KeyValueStore, subject: AiSubject, feature: AiConsentFeature) {
+  const key = keyFor(subject, feature);
+  if (fallback.get(store)?.has(key)) return true;
+  try {
+    const record = JSON.parse((await store.getItem(key)) ?? "null");
+    return record?.feature === feature && isAiConsentRecordForSubject(record, subject);
+  } catch {
+    return false;
+  }
+}
 
 export async function decideAiConsent(
   store: KeyValueStore,
   subject: AiSubject,
+  feature: AiConsentFeature = "dispute",
 ): Promise<AiConsentDecision> {
-  if (sessionAcceptances.get(store)?.has(subject) === true) {
-    return "allowed";
-  }
-  try {
-    return (await hasCurrentAiConsent(store, subject)) ? "allowed" : "prompt";
-  } catch {
-    // The record cannot be read, so consent is not assumed. The disclosure is shown again.
-    return "prompt";
-  }
+  return (await isAiConsentAllowed(store, subject, feature)) ? "allowed" : "prompt";
 }
 
-// The one consent answer the action hook and the gate share, so a request is admitted exactly when the gate would not prompt.
 export async function isAiConsentAllowed(
   store: KeyValueStore,
   subject: AiSubject,
+  feature: AiConsentFeature,
 ): Promise<boolean> {
-  return (await decideAiConsent(store, subject)) === "allowed";
+  return (
+    (await accepted(store, subject, "dispute")) ||
+    (feature !== "dispute" && (await accepted(store, subject, feature)))
+  );
 }
 
 export async function acceptAiConsent(
   store: KeyValueStore,
   subject: AiSubject,
-): Promise<void> {
-  const accepted = sessionAcceptances.get(store) ?? new Set<AiSubject>();
-  accepted.add(subject);
-  sessionAcceptances.set(store, accepted);
+  feature: AiConsentFeature = "dispute",
+) {
+  const key = keyFor(subject, feature);
   try {
-    await recordAiConsent(store, subject);
+    await store.setItem(key, JSON.stringify({ ...createAiConsentRecord(subject), feature }));
+    fallback.get(store)?.delete(key);
   } catch {
-    // Storage refused the write. The acceptance still holds for this page session, so the person is not asked twice.
+    const keys = fallback.get(store) ?? new Set<string>();
+    keys.add(key);
+    fallback.set(store, keys);
   }
+  if (store === browserStore) window.dispatchEvent?.(new Event(changes));
 }
 
-// The browser's localStorage. It is touched only from event handlers, never during render, so importing this file is safe on the server.
 export const browserStore: KeyValueStore = {
   async getItem(key) {
     return window.localStorage.getItem(key);
@@ -59,3 +72,48 @@ export const browserStore: KeyValueStore = {
     window.localStorage.setItem(key, value);
   },
 };
+
+function forget(store: KeyValueStore, subject: AiSubject) {
+  for (const feature of disclosures) fallback.get(store)?.delete(keyFor(subject, feature));
+}
+
+let channel: BroadcastChannel | undefined;
+if (typeof window !== "undefined") {
+  window.addEventListener?.("storage", ({ key, newValue }) => {
+    if (key === null) fallback.delete(browserStore);
+    else if (newValue === null) fallback.get(browserStore)?.delete(key);
+  });
+}
+if (typeof window !== "undefined" && window.BroadcastChannel) {
+  channel = new window.BroadcastChannel(changes);
+  channel.onmessage = ({ data }) => {
+    forget(browserStore, data);
+    window.dispatchEvent(new Event(changes));
+  };
+}
+
+export function watchConsent(refresh: () => void) {
+  window.addEventListener("storage", refresh);
+  window.addEventListener(changes, refresh);
+  return () => {
+    window.removeEventListener("storage", refresh);
+    window.removeEventListener(changes, refresh);
+  };
+}
+
+export async function revokeAiConsent(store: KeyValueStore, subject: AiSubject) {
+  forget(store, subject);
+  for (const feature of disclosures) {
+    const key = keyFor(subject, feature);
+    try {
+      if (store === browserStore) window.localStorage.removeItem(key);
+      else await store.setItem(key, "");
+    } catch {
+      // Storage may be unavailable. Never retain a page-session grant.
+    }
+  }
+  if (store === browserStore) {
+    channel?.postMessage(subject);
+    window.dispatchEvent?.(new Event(changes));
+  }
+}

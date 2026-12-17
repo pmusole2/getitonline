@@ -1,3 +1,4 @@
+import { acceptAiConsent } from "./aiConsentGate";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -13,7 +14,6 @@ import { getFunctionName } from "convex/server";
 import * as shared from "../../../../packages/shared/src/index";
 import { api } from "../../../../convex/_generated/api";
 import {
-  recordAiConsent,
   type AiSubject,
   type KeyValueStore,
 } from "../../../../packages/shared/src/index";
@@ -161,7 +161,7 @@ async function setUp(signedInAs: string | null): Promise<HookEnv> {
   }
   Reflect.set(win, "localStorage", storage);
   for (const subject of ["account:clerk_a", "account:clerk_b"] as AiSubject[]) {
-    await recordAiConsent(storage.store, subject);
+    await acceptAiConsent(storage.store, subject);
   }
 
   const harness = createHarness({

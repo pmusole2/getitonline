@@ -81,7 +81,7 @@ export function useDisputeActions() {
   const draft = useAction(api.aiDisputes.generateResolutionMessage);
   const requests = createDisputeRequests({
     currentSubject,
-    hasConsent: (owner) => isAiConsentAllowed(browserStore, owner),
+    hasConsent: (owner) => isAiConsentAllowed(browserStore, owner, "dispute"),
     guestSessionId: async () => {
       throw new Error("Account required");
     },
@@ -159,18 +159,19 @@ export function useAiActions(): WebAiActions {
     ],
   );
 
-  const requests = useMemo<AiRequests>(
+  const requests = useMemo(
     () =>
-      createAiRequests({
-        transport,
-        // The same decision the consent gate uses, so an acceptance the gate holds for this page session is admitted here too.
-        hasConsent: (consentSubject) =>
-          isAiConsentAllowed(browserStore, consentSubject),
-        currentSubject,
-        // The guest id is random and kept in this browser. It is never used as an account id.
-        guestSessionId: () =>
-          getOrCreateGuestSessionId(browserStore, () => crypto.randomUUID()),
-      }),
+      (feature: "image_search" | "listing_moderation"): AiRequests =>
+        createAiRequests({
+          transport,
+          // The same decision the consent gate uses, so an acceptance the gate holds for this page session is admitted here too.
+          hasConsent: (consentSubject) =>
+            isAiConsentAllowed(browserStore, consentSubject, feature),
+          currentSubject,
+          // The guest id is random and kept in this browser. It is never used as an account id.
+          guestSessionId: () =>
+            getOrCreateGuestSessionId(browserStore, () => crypto.randomUUID()),
+        }),
     [currentSubject, transport],
   );
 
@@ -182,11 +183,11 @@ export function useAiActions(): WebAiActions {
       isCurrent: () => currentSubject().generation === active.generation,
       visualSearch: async (input) => {
         assertSubjectCurrent(active, currentSubject());
-        return requests.visualSearch(input);
+        return requests("image_search").visualSearch(input);
       },
       moderateListing: async (input) => {
         assertSubjectCurrent(active, currentSubject());
-        return requests.moderateListing(input);
+        return requests("listing_moderation").moderateListing(input);
       },
     }),
     [active, currentSubject, requests, subject],

@@ -34,6 +34,7 @@ import {
   Heart,
   Wallet,
   LogOut,
+  Settings,
   User,
   LayoutDashboard,
 } from "lucide-react";
@@ -228,6 +229,12 @@ export function Header() {
                     <Link href={ROUTES.PROFILE}>
                       <User className="mr-2 h-4 w-4" />
                       Profile
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href={ROUTES.SETTINGS}>
+                      <Settings className="mr-2 h-4 w-4" />
+                      Settings
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
