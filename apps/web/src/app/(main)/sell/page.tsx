@@ -178,7 +178,7 @@ function ListingTable({
       </TableHeader>
       <TableBody>
         {products.map((product) => (
-          <TableRow key={product._id}>
+          <TableRow key={product._id} id={`listing-${product._id}`} className="scroll-mt-20 target:bg-accent">
             <TableCell className="font-medium">{product.title}</TableCell>
             <TableCell>
               <Badge variant={productStatusCopy[product.status].variant}>

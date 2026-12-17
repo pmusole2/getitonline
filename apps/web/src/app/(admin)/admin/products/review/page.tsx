@@ -149,7 +149,7 @@ export default function ListingReviewPage() {
               </TableHeader>
               <TableBody>
                 {listings.map((listing) => (
-                  <TableRow key={listing._id}>
+                  <TableRow key={listing._id} id={`listing-${listing._id}`} className="scroll-mt-20 target:bg-accent">
                     <TableCell>
                       <div>
                         <p className="font-medium">{listing.title}</p>
