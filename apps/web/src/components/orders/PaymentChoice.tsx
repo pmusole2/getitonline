@@ -38,6 +38,60 @@ export function usePaymentChoice(phone?: string) {
   };
 }
 
+export function MobileMoneyFields({
+  choice,
+}: {
+  choice: ReturnType<typeof usePaymentChoice>;
+}) {
+  const { payer, setPayer, provider, setProvider } = choice;
+  return (
+    <>
+      <Label htmlFor="payer">Payer phone number</Label>
+      <Input
+        id="payer"
+        type="tel"
+        autoComplete="off"
+        value={payer}
+        onChange={(event) => {
+          setPayer(event.target.value);
+          setProvider(detectProvider(event.target.value));
+        }}
+      />
+      {!checkoutPayerPhoneValid(payer) && (
+        <p role="alert">
+          Use 5–32 characters. Only digits, spaces and plus signs are allowed.
+        </p>
+      )}
+      <RadioGroup
+        aria-label="Mobile network"
+        className="flex flex-wrap gap-4"
+        value={provider ?? ""}
+        onValueChange={(value) => {
+          if (value === "mtn" || value === "airtel" || value === "zamtel") {
+            setProvider(value);
+          }
+        }}
+      >
+        {(["mtn", "airtel", "zamtel"] as const).map((network) => (
+          <div key={network} className="flex items-center gap-2">
+            <RadioGroupItem value={network} id={network} />
+            <Label htmlFor={network}>
+              {
+                {
+                  mtn: "MTN",
+                  airtel: "Airtel",
+                  zamtel: "Zamtel",
+                }[network]
+              }
+            </Label>
+          </div>
+        ))}
+      </RadioGroup>
+      {!provider && <p>Choose your mobile network.</p>}
+    </>
+  );
+}
+
 export function PaymentChoice({
   choice,
   balance,
@@ -47,7 +101,7 @@ export function PaymentChoice({
   balance?: number;
   quote: CheckoutQuote | null;
 }) {
-  const { mobile, setMobile, payer, setPayer, provider, setProvider } = choice;
+  const { mobile, setMobile } = choice;
   const balanceCents = walletBalanceCents(balance);
   return (
     <>
@@ -67,49 +121,7 @@ export function PaymentChoice({
       </RadioGroup>
       {mobile ? (
         <>
-          <Label htmlFor="payer">Payer phone number</Label>
-          <Input
-            id="payer"
-            type="tel"
-            autoComplete="off"
-            value={payer}
-            onChange={(event) => {
-              setPayer(event.target.value);
-              setProvider(detectProvider(event.target.value));
-            }}
-          />
-          {!checkoutPayerPhoneValid(payer) && (
-            <p role="alert">
-              Use 5–32 characters. Only digits, spaces and plus signs are
-              allowed.
-            </p>
-          )}
-          <RadioGroup
-            aria-label="Mobile network"
-            className="flex flex-wrap gap-4"
-            value={provider ?? ""}
-            onValueChange={(value) => {
-              if (value === "mtn" || value === "airtel" || value === "zamtel") {
-                setProvider(value);
-              }
-            }}
-          >
-            {(["mtn", "airtel", "zamtel"] as const).map((network) => (
-              <div key={network} className="flex items-center gap-2">
-                <RadioGroupItem value={network} id={network} />
-                <Label htmlFor={network}>
-                  {
-                    {
-                      mtn: "MTN",
-                      airtel: "Airtel",
-                      zamtel: "Zamtel",
-                    }[network]
-                  }
-                </Label>
-              </div>
-            ))}
-          </RadioGroup>
-          {!provider && <p>Choose your mobile network.</p>}
+          <MobileMoneyFields choice={choice} />
           {quote?.totalAmountCents === 0 && (
             <p>Choose Wallet for a zero total.</p>
           )}

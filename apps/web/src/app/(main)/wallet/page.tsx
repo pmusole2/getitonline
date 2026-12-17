@@ -1,7 +1,5 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -14,7 +12,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Separator } from "@/components/ui/separator";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -30,7 +27,6 @@ import {
   TrendingUp,
   Clock,
   CheckCircle,
-  XCircle,
   AlertTriangle,
   Plus,
   Minus,
@@ -38,8 +34,10 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { formatZMW } from "@gettitonline/shared";
-import { useAuth } from "@/hooks/useAuth";
-import { formatDistanceToNow, format } from "date-fns";
+import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
+import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
+import { WalletTopUp } from "@/components/wallet/WalletTopUp";
+import { format } from "date-fns";
 
 type TransactionType = "credit" | "debit" | "hold" | "release" | "refund";
 type TransactionStatus = "pending" | "completed" | "failed" | "cancelled";
@@ -60,8 +58,24 @@ const STATUS_CONFIG: Record<TransactionStatus, { label: string; variant: "defaul
 };
 
 export default function WalletPage() {
-  const { user, isSignedIn, isLoading: authLoading } = useAuth();
+  const access = useAccountAccess();
+  const user = access.user;
+  if (access.status !== "ready" || !user) {
+    return (
+      <AccountAccessNotice
+        access={access}
+        heading="My Wallet"
+        signInMessage="Please sign in to view your wallet"
+        signInHref={ROUTES.SIGN_IN}
+      />
+    );
+  }
 
+  const owner = `${user.clerkId}/${user._id}`;
+  return <WalletContent key={owner} owner={owner} user={user} />;
+}
+
+function WalletContent({ owner, user }: { owner: string; user: AccountUser }) {
   // Get wallet data
   const wallet = useQuery(
     api.wallet.getWallet,
@@ -88,25 +102,8 @@ export default function WalletPage() {
     await createWallet({});
   };
 
-  // Loading state
-  if (authLoading || (isSignedIn && wallet === undefined)) {
+  if (wallet === undefined || (wallet && wallet.userId !== user._id)) {
     return <WalletSkeleton />;
-  }
-
-  // Not signed in
-  if (!isSignedIn) {
-    return (
-      <div className="container flex flex-col items-center justify-center py-16">
-        <Wallet className="h-16 w-16 text-muted-foreground" />
-        <h1 className="mt-4 text-2xl font-bold">My Wallet</h1>
-        <p className="mt-2 text-muted-foreground">
-          Please sign in to view your wallet
-        </p>
-        <Button asChild className="mt-6">
-          <Link href={ROUTES.SIGN_IN}>Sign In</Link>
-        </Button>
-      </div>
-    );
   }
 
   // No wallet yet
@@ -119,6 +116,7 @@ export default function WalletPage() {
           Create your wallet to receive payments from sales, make purchases,
           and manage your funds securely.
         </p>
+        <WalletTopUp owner={owner} wallet={wallet} />
         <Button onClick={handleCreateWallet} className="mt-6">
           <Plus className="mr-2 h-4 w-4" />
           Create Wallet
@@ -143,6 +141,8 @@ export default function WalletPage() {
       </Breadcrumb>
 
       <h1 className="mb-6 text-2xl font-bold">My Wallet</h1>
+
+      <WalletTopUp owner={owner} wallet={wallet} />
 
       {/* Frozen Warning */}
       {wallet?.isFrozen && (
