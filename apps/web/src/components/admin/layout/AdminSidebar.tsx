@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   LayoutDashboard,
+  FolderTree,
   Users,
   ClipboardCheck,
   Store,
@@ -55,6 +56,7 @@ const sections = [
         href: ROUTES.ADMIN_PROMOTIONS,
         icon: Tags,
       },
+      { title: "Categories", href: ROUTES.ADMIN_CATEGORIES, icon: FolderTree },
     ],
   },
 ];
