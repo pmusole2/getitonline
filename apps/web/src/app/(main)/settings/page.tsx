@@ -101,7 +101,7 @@ export default function SettingsPage() {
               <dt>Role</dt>
               <dd>{getRoleLabel(user.role)}</dd>
               <dt>Member Since</dt>
-              <dd>{format(user.createdAt, "MMMM yyyy")}</dd>
+              <dd>{format(user.createdAt, "PPP")}</dd>
             </dl>
             <Link className="underline" href={ROUTES.EDIT_PROFILE}>
               Edit Profile

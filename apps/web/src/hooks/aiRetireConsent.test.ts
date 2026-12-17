@@ -188,7 +188,7 @@ async function setUp(options: {
   }
   Reflect.set(win, "localStorage", storage);
   for (const subject of options.consentedFor ?? []) {
-    await acceptAiConsent(storage.adapter, subject);
+    await acceptAiConsent(storage.adapter, subject, "dispute");
   }
 
   const harness = createHarness({

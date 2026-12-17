@@ -50,7 +50,7 @@ export async function isAiConsentAllowed(
 export async function acceptAiConsent(
   store: KeyValueStore,
   subject: AiSubject,
-  feature: AiConsentFeature = "dispute",
+  feature: AiConsentFeature,
 ) {
   const key = keyFor(subject, feature);
   try {
@@ -61,7 +61,7 @@ export async function acceptAiConsent(
     keys.add(key);
     fallback.set(store, keys);
   }
-  if (store === browserStore) window.dispatchEvent?.(new Event(changes));
+  if (store === browserStore && typeof window !== "undefined") window.dispatchEvent?.(new Event(changes));
 }
 
 export const browserStore: KeyValueStore = {
@@ -112,7 +112,7 @@ export async function revokeAiConsent(store: KeyValueStore, subject: AiSubject) 
       // Storage may be unavailable. Never retain a page-session grant.
     }
   }
-  if (store === browserStore) {
+  if (store === browserStore && typeof window !== "undefined") {
     channel?.postMessage(subject);
     window.dispatchEvent?.(new Event(changes));
   }

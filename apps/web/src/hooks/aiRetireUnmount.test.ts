@@ -161,7 +161,7 @@ async function setUp(signedInAs: string | null): Promise<HookEnv> {
   }
   Reflect.set(win, "localStorage", storage);
   for (const subject of ["account:clerk_a", "account:clerk_b"] as AiSubject[]) {
-    await acceptAiConsent(storage.store, subject);
+    await acceptAiConsent(storage.store, subject, "dispute");
   }
 
   const harness = createHarness({

@@ -115,7 +115,7 @@ async function renderWebActions(options: {
   controls.auth = { userId: options.userId };
   const memory = browserMemory();
   for (const subject of options.consentedFor) {
-    await acceptAiConsent(memory.store, subject);
+    await acceptAiConsent(memory.store, subject, "dispute");
   }
   const calls: ActionCall[] = [];
   // The real consent gate, with only its browser store replaced. The decision the hook uses is the real one.
