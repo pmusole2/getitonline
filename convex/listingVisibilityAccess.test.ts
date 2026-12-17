@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import * as cart from './cart';
 import * as favorites from './favorites';
+import * as products from './products';
 import * as reviews from './reviews';
 import { createCtx, createDb, handlerOf, type Db, type Row, type Tables } from '../tests/support/convexFakeDb';
 
@@ -156,6 +157,47 @@ function assertNoLeakOfAnyHiddenListing(output: unknown) {
 function snapshot(db: Db) {
   return structuredClone(db.tables);
 }
+
+test('product review fields are private on detail and list responses', async () => {
+  const db = open();
+  const productId = 'products|active';
+  const review = {
+    reviewNotes: 'Staff note',
+    reviewedByUserId: 'users|moderator',
+    aiModerationStatus: 'flagged',
+    aiModerationSummary: 'Internal summary',
+    aiModerationFlags: ['spam'],
+  };
+  const active = await db.get(productId);
+  assert.ok(active);
+  Object.assign(active, review);
+  const getProduct = handlerOf<Args, Row>(products.getProduct);
+  for (const subject of [null, 'clerk_buyer']) {
+    const ctx = ctxFor(db, subject);
+    const responses: Record<string, Row | undefined> = {
+      detail: await getProduct(ctx, { productId }),
+      seller: (await handlerOf<Args, Row[]>(products.getProductsBySeller)(ctx, { sellerId: active.sellerId }))[0],
+      category: (
+        await handlerOf<Args, { items: Row[] }>(products.getProductsByCategory)(ctx, { categoryId: active.categoryId })
+      ).items[0],
+      recent: (await handlerOf<Args, Row[]>(products.getRecentProducts)(ctx, {}))[0],
+      byIds: (await handlerOf<Args, Row[]>(products.getProductsByIds)(ctx, { productIds: [productId] }))[0],
+    };
+    for (const [name, row] of Object.entries(responses)) {
+      assert.ok(row, name);
+      assert.equal(row._id, productId, name);
+      for (const key of Object.keys(review)) {
+        assert.equal(key in row, false, `${name} must omit ${key} for ${subject ?? 'guest'}`);
+      }
+    }
+  }
+  for (const subject of ['clerk_seller', 'clerk_moderator']) {
+    const row = await getProduct(ctxFor(db, subject), { productId });
+    for (const [key, value] of Object.entries(review)) {
+      assert.deepEqual(row[key], value, key);
+    }
+  }
+});
 
 test('addFavorite refuses every hidden product for an unrelated buyer, with zero writes', async () => {
   const db = open();
