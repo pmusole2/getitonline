@@ -60,6 +60,7 @@ import {
 import { ROUTES, SUPPORT_EMAIL_URL } from "@/lib/constants";
 import { formatZMW } from "@gettitonline/shared";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
+import { PendingPayment } from "@/components/orders/PendingPayment";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -804,6 +805,10 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
               </div>
             </CardContent>
           </Card>
+
+          {isBuyer && (
+            <PendingPayment key={identity} order={order} user={user} />
+          )}
 
           {/* Actions */}
           <Card className={hasActions ? undefined : "hidden"}>

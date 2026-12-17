@@ -169,6 +169,9 @@ function rig(status = "delivered", strictRoot = false) {
   for (const name of [
     "button",
     "badge",
+    "input",
+    "label",
+    "radio-group",
     "card",
     "separator",
     "skeleton",
@@ -879,6 +882,84 @@ test("real web account A→B→A permanently retires a captured and in-flight co
       1,
     );
     assert.equal(r.messages.length, 0);
+  } finally {
+    await r.mounted.unmount();
+  }
+});
+
+test("only the pending buyer may approve a current order quote and stale clicks cannot pay", async () => {
+  const r = rig("pending_payment");
+  const store = new Map<string, string>();
+  Reflect.set(window, "localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, value),
+  });
+  const quote = {
+    source: "pending_orders",
+    orderIds: [ORDER._id],
+    quoteKey: "current",
+    delivery: { name: "Seller" },
+    lines: [],
+    totalAmountCents: 150,
+    subtotalCents: 150,
+    discountCents: 0,
+    shippingCents: 0,
+    platformFeeCents: 0,
+  };
+  r.convex.deliver("wallet:getWallet", { balance: 2 });
+  r.convex.deliver("delivery:listDeliveryMethods", []);
+  r.convex.deliver("delivery:calculateDeliveryQuote", []);
+  r.convex.deliver("checkoutQuote:quoteCheckout", { ok: true, quote });
+  const approve = "Approve K 1.50",
+    pay = "Pay K 1.50";
+  try {
+    await r.render();
+    assert.match(r.strings.join(" "), /temporarily unavailable/);
+    await act(async () =>
+      r.convex.deliver("appConfig:getPaymentAvailability", {
+        paymentsEnabled: true,
+      }),
+    );
+    await r.project({
+      shippingAddress: { ...ORDER.shippingAddress, phone: " " },
+    });
+    assert.ok(!r.buttons.has(approve));
+    await r.project({
+      shippingAddress: ORDER.shippingAddress,
+      deliveryMethodId: "stale",
+    });
+    assert.ok(!r.buttons.has(approve));
+    await r.project({ deliveryMethodId: undefined });
+    await r.click(approve);
+    const stale = r.buttons.get(pay)?.onClick;
+    await r.project({ updatedAt: 2 });
+    await invoke(stale);
+    assert.equal(r.calls.length, 0);
+    await r.click(approve);
+    const click = r.buttons.get(pay)?.onClick;
+    for (const status of ["paid", "cancelled"]) {
+      await r.project({ status });
+      await invoke(click);
+      assert.doesNotMatch(r.strings.join(" "), /Complete payment/);
+    }
+    await r.project({
+      status: "pending_payment",
+      buyerId: "other",
+      sellerId: USER._id,
+    });
+    assert.doesNotMatch(r.strings.join(" "), /Complete payment/);
+    assert.equal(r.calls.length, 0);
+    await r.project({ buyerId: USER._id, sellerId: ORDER.sellerId });
+    await r.click(approve);
+    await r.click(pay);
+    assert.equal(r.calls[0].name, "paymentOperations:purchaseWithWallet");
+    assert.deepEqual(r.calls[0].args, {
+      source: "pending_orders",
+      orderIds: [ORDER._id],
+      shippingAddress: ORDER.shippingAddress,
+      expectedQuoteKey: "current",
+      requestId: JSON.parse([...store.values()][0]).requestId,
+    });
   } finally {
     await r.mounted.unmount();
   }
