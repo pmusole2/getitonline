@@ -23,6 +23,7 @@ const webSource = repoFile("apps/web/src");
 
 const PROTECTED_QUERIES: readonly string[] = [
   "cart.getCartCount",
+  "conversations.getUnreadConversationCount",
   "notifications.getUnreadCount",
   "vendors.getMyVendorProfile",
 ];
@@ -126,11 +127,12 @@ describe("Header protected queries", () => {
     assert.ok(textOf(result.tree).includes("3"), textOf(result.tree));
   });
 
-  it("a ready account queries cart and vendor profile without notifications", () => {
+  it("a ready account queries cart, unread conversations and vendor profile without notifications", () => {
     const issued = issuedProtectedQueries(openHeader("ready").render());
 
     assert.deepEqual([...issued].sort(), [
       "cart.getCartCount",
+      "conversations.getUnreadConversationCount",
       "vendors.getMyVendorProfile",
     ]);
   });
