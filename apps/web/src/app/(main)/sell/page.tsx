@@ -491,14 +491,15 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             ["Reviews", ROUTES.SELLER_REVIEWS], ["Payouts", ROUTES.WALLET], ["Messages", ROUTES.MESSAGES],
             ...(user.role === "admin" ? [
               ["Review listings", ROUTES.ADMIN_LISTING_REVIEW], ["Dashboard", ROUTES.ADMIN_DASHBOARD],
-              ["Users", ROUTES.ADMIN_USERS], ["Stores", ROUTES.ADMIN_VENDOR_APPLICATIONS],
+              ["Users", ROUTES.ADMIN_USERS], ["Stores", ROUTES.ADMIN_VENDOR_APPLICATIONS], ["Categories", ROUTES.ADMIN_CATEGORIES],
               ["Delivery", ROUTES.ADMIN_DELIVERY], ["Promotions", ROUTES.ADMIN_PROMOTIONS],
+              ["Admin orders", ROUTES.ADMIN_ORDERS], ["Transactions", ROUTES.ADMIN_TRANSACTIONS], ["Escrow", ROUTES.ADMIN_ESCROW],
             ] : []),
           ].map(([label, href]) => (
             <Button key={href} asChild variant="outline"><Link href={href}>{label}</Link></Button>
           ))}
         </nav>
-        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             ["Active listings", stats.active], ["Needs review", stats.pending + stats.actionRequired],
             ["Fulfilment", stats.fulfilment],
@@ -506,7 +507,7 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             ["Inventory value", formatZMW(stats.inventory)], ["Orders", stats.orders],
             ["Payout pipeline", formatZMW(stats.pipeline)], ["Action Needed", stats.actionRequired],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-xl border bg-card p-4">
+            <div key={label} className="min-w-0 rounded-xl border bg-card p-3 sm:p-4">
               <dt className="text-sm text-muted-foreground">{label}</dt>
               <dd className="break-words text-xl font-semibold tabular-nums">{value}</dd>
             </div>
