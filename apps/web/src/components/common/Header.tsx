@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -168,6 +169,7 @@ export function Header() {
                 </Button>
               )}
 
+              <NotificationBell />
               {/* User Menu */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -177,7 +179,7 @@ export function Header() {
                   >
                     {!!unread && (
                       <span className="absolute -right-1 -top-1 z-10 rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
-                        {unread}<span className="sr-only"> unread conversations</span>
+                        {unread > 99 ? "99+" : unread}<span className="sr-only"> unread conversations</span>
                       </span>
                     )}
                     <Avatar className="h-8 w-8">

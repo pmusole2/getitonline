@@ -112,6 +112,7 @@ export const ROUTES = {
   DISPUTES: "/disputes",
   DISPUTE: (id: string) => `/disputes/${id}`,
   NEW_DISPUTE: (id: string) => `/disputes/new?orderId=${encodeURIComponent(id)}`,
+  NOTIFICATIONS: "/notifications",
   MESSAGES: "/messages",
   CONVERSATION: (id: string) => `/messages/${id}`,
   ORDERS: "/orders",
