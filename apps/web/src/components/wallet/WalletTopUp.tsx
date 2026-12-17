@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { checkoutPayerPhoneValid } from "@gettitonline/shared";
 import { usePaymentAvailability } from "@/hooks/usePaymentAvailability";
 import { topUpCents, useWalletOperation } from "@/hooks/useWalletOperation";
@@ -17,6 +17,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MobileMoneyFields, usePaymentChoice } from "@/components/orders/PaymentChoice";
 
+import { useClerk } from "@clerk/nextjs";
+import { walletBalanceCents } from "@/lib/walletCheckoutState";
+import { WalletDestinations } from "./WalletDestinations";
+
+const withdrawals = {
+  pending:
+    "Withdrawal pending. Reserved money is deducted from your available balance while the transfer is processed.",
+  completed: "Withdrawal completed.",
+  failed: "Withdrawal failed. The reserved money has been returned to your wallet.",
+  review: "Withdrawal under review. Contact support before withdrawing again.",
+  unknown: "Withdrawal status is unknown. Do not withdraw again. Check status or contact support.",
+};
+
 const messages = {
   pending: "Waiting for approval. Approve the payment on your phone.",
   completed: "Completed. The money has been added to your wallet.",
@@ -30,32 +43,39 @@ export function WalletTopUp({
   wallet,
 }: {
   owner: string;
-  wallet: { isFrozen?: boolean; isActive: boolean } | null;
+  wallet: { isFrozen?: boolean; isActive: boolean; balance: number } | null;
 }) {
   const available = usePaymentAvailability() === "available";
   const reason = !available
     ? "Payments are temporarily unavailable."
     : !wallet
-      ? "Create a wallet before topping up."
+      ? "Create a wallet before topping up or withdrawing."
       : wallet.isFrozen
-        ? "Top-ups are unavailable while your wallet is frozen."
+        ? "Top-ups and withdrawals are unavailable while your wallet is frozen."
         : !wallet.isActive
           ? "Your wallet is inactive. Contact support."
           : "";
-  const op = useWalletOperation(owner, !reason);
+  const clerk = useClerk();
+  const sessionId = clerk.session?.id;
+  const current = useCallback(
+    () => !!sessionId && clerk.session?.id === sessionId && clerk.user?.id === owner.split("/")[0],
+    [clerk, sessionId, owner],
+  );
+  const balance = walletBalanceCents(wallet?.balance);
+  const op = useWalletOperation(owner, !reason, balance, current);
   return (
     <section
-      aria-label="Mobile money top-up"
+      aria-label="Wallet payments"
       className="mb-6 space-y-3 rounded-xl border bg-card p-4 text-card-foreground"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Mobile money top-up</h2>
+        <h2 className="font-semibold">Top up or withdraw</h2>
         {op.record === null && !reason && !op.busy && <TopUpDialog submit={op.topUp} />}
       </div>
       {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
       {op.record && (
         <>
-          <p role="status">{messages[op.state]}</p>
+          <p role="status">{(op.record.kind === "withdrawal_transfer" ? withdrawals : messages)[op.state]}</p>
           <div className="flex flex-wrap gap-2">
             <Button disabled={op.busy} onClick={op.check}>
               Check status
@@ -70,6 +90,7 @@ export function WalletTopUp({
       )}
       {op.busy && <p role="status">Processing request…</p>}
       {op.error && <p role="alert">{op.error}</p>}
+      <WalletDestinations op={op} balance={balance} enabled={!reason && op.record === null && !op.busy} />
     </section>
   );
 }
