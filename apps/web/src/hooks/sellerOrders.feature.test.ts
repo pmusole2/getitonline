@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { formatZMW } from "@gettitonline/shared";
+import { formatZMW, resolvePaymentAvailability, detectProvider } from "@gettitonline/shared";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,7 @@ function setup(page = "orders/[id]", upload?: () => Promise<unknown>) {
   const harness = createHarness({
     controls,
     effects: true,
-    packages: { "convex/values": { ConvexError }, "@gettitonline/shared": { formatZMW } },
+    packages: { "convex/values": { ConvexError }, "@gettitonline/shared": { formatZMW, resolvePaymentAvailability, detectProvider } },
     aliases: { "@/": src },
     files: {
       ...(upload ? { [src + "hooks/useStorageUpload.ts"]: { useStorageUpload: () => upload } } : {}),
