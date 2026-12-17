@@ -25,7 +25,7 @@ import {
   resolveVariantPreviewImages,
   type VariantAttribute,
   type VariantCombination,
-} from './productVariantDomain';
+} from '@gettitonline/shared';
 
 const { width } = Dimensions.get('window');
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
