@@ -7,6 +7,7 @@ import type { MutationCtx } from './_generated/server';
 import * as checkoutCollection from './checkoutCollection';
 import * as checkoutQuote from './checkoutQuote';
 import * as escrowModule from './escrow';
+import * as aiData from './aiDisputesData';
 import * as disputesModule from './disputes';
 import * as deliveryModule from './delivery';
 import * as ordersModule from './orders';
@@ -1852,6 +1853,63 @@ async function buyerDecision(
   );
 }
 
+for (const role of ['admin', 'moderator']) {
+  for (const side of ['buyer', 'seller']) {
+    test(`${role} as ${side} retains participant access but cannot review the dispute`, async () => {
+      const f = await openFundedDispute('wallet');
+      const userId = 'users|' + side;
+      row(f.db, 'users', userId).role = role;
+      const ctx = createCtx(f.db, side);
+      const disputeId = f.dispute._id;
+      const before = structuredClone(f.db.tables);
+      const refused = (e: unknown) =>
+        e instanceof ConvexError && e.data === 'You are part of this dispute, so another staff member must decide it.';
+      await assert.rejects(staffDecision(f, 'full_refund', undefined, side), refused);
+      await assert.rejects(
+        invokeFakeFunction(disputesModule.assignModerator, ctx, { disputeId, moderatorId: userId }),
+        refused,
+      );
+      await assert.rejects(
+        invokeFakeFunction(disputesModule.updateDisputeStatus, ctx, { disputeId, status: 'closed' }),
+        refused,
+      );
+      const args = { userId, disputeId };
+      const read = record(await invokeFakeFunction(aiData.disputeConversation, ctx, args));
+      assert.equal(read.side, side);
+      assert.equal(read.reviewer, false);
+      assert.deepEqual(await invokeFakeFunction(aiData.disputeForResolution, ctx, args), {
+        ok: false,
+        code: 'forbidden',
+      });
+      assert.equal(
+        await invokeFakeFunction(aiData.persistAnalysis, ctx, {
+          ...args,
+          aiSummary: 'Objective text',
+          aiSuggestions: [],
+        }),
+        false,
+      );
+      assert.deepEqual(f.db.tables, before);
+      if (side === 'buyer') {
+        assert.equal((await buyerDecision(f, 'received_item')).accountingOutcome, 'applied');
+      }
+    });
+  }
+}
+
+test('an independent reviewer can take over and decide a case previously assigned to a party', async () => {
+  const f = await openFundedDispute('wallet');
+  row(f.db, 'users', 'users|seller').role = 'admin';
+  Object.assign(f.dispute, { moderatorId: 'users|seller', status: 'moderator_review' });
+  const ctx = createCtx(f.db, 'reviewer');
+  const disputeId = f.dispute._id;
+  await invokeFakeFunction(disputesModule.assignModerator, ctx, { disputeId, moderatorId: 'users|reviewer' });
+  assert.equal(f.dispute.moderatorId, 'users|reviewer');
+  assert.equal((await staffDecision(f, 'full_refund')).accountingOutcome, 'applied');
+  await invokeFakeFunction(disputesModule.updateDisputeStatus, ctx, { disputeId, status: 'closed' });
+  assert.equal(f.dispute.status, 'closed');
+});
+
 test('dispute decisions preserve saved analysis only for uninvolved staff, including accounting review', async () => {
   for (const subject of ['buyer', 'reviewer', 'buyer as moderator']) {
     for (const hold of [false, true]) {
@@ -1863,10 +1921,7 @@ test('dispute decisions preserve saved analysis only for uninvolved staff, inclu
       if (subject === 'buyer as moderator') {
         row(f.db, 'users', 'users|buyer').role = 'moderator';
       }
-      const result =
-        subject === 'buyer'
-          ? await buyerDecision(f, 'withdraw')
-          : await staffDecision(f, 'no_refund', undefined, subject === 'reviewer' ? 'reviewer' : 'buyer');
+      const result = subject === 'reviewer' ? await staffDecision(f, 'no_refund') : await buyerDecision(f, 'withdraw');
       assert.equal(result.accountingOutcome, hold ? 'review' : 'applied');
       if (subject === 'reviewer') {
         assert.equal(result.aiSummary, 'Staff summary');
@@ -2393,18 +2448,18 @@ for (const tamper of ['legacy_effect', 'reference_collision', 'counter_overflow'
   });
 }
 
-test('C2b1: staff party permissions remain valid and inactive tombstone wallet receives owed refund', async () => {
+test('C2b1: independent admin approves and inactive tombstone wallet receives owed refund', async () => {
   const f = await openFundedDispute('checkout');
-  row(f.db, 'users', 'users|seller').role = 'admin';
+  row(f.db, 'users', 'users|reviewer').role = 'admin';
   Object.assign(row(f.db, 'users', 'users|buyer'), { isDeleted: true, deletedAt: 1 });
   Object.assign(row(f.db, 'wallets', 'wallets|buyer'), { isFrozen: true, isActive: false });
   row(f.db, 'appConfig', 'appConfig|1').paymentsEnabled = false;
-  assert.equal((await staffDecision(f, 'full_refund', undefined, 'seller')).accountingOutcome, 'applied');
+  assert.equal((await staffDecision(f, 'full_refund', undefined, 'reviewer')).accountingOutcome, 'applied');
   const wallet = row(f.db, 'wallets', 'wallets|buyer');
   assert.equal(wallet.balance, 1105);
   assert.equal(wallet.isFrozen, true);
   assert.equal(wallet.isActive, false);
-  assert.equal(proof(f).approvedBy, 'users|seller');
+  assert.equal(proof(f).approvedBy, 'users|reviewer');
   assert.equal(record(proof(f).disputeOrigin).role, 'admin');
   await fundingStillValid(f);
 });

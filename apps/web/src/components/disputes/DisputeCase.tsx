@@ -11,7 +11,7 @@ import {
   DISPUTE_CATEGORY_DISPLAY_NAMES as categories,
   ROUTES,
 } from "@/lib/constants";
-import { api, type Case, nameOf } from "./shared";
+import { api, type Case, nameOf, partyNotice } from "./shared";
 import { StaffDecision } from "./StaffDecision";
 import { BuyerDecision } from "./BuyerDecision";
 import { DisputeChat } from "./DisputeChat";
@@ -33,6 +33,7 @@ export function DisputeCase({
   const buyer = d.buyerId === user._id;
   const seller = d.sellerId === user._id || store?.companySellerUserId === d.sellerId;
   if (!buyer && !seller && !isReviewerRole(user.role)) return <p>Dispute unavailable.</p>;
+  const staffParty = isReviewerRole(user.role) && (buyer || seller);
   const evidence = d.evidence?.filter((item) => /^https:\/\//i.test(item.url));
   const resolution = d.resolution;
   return (
@@ -109,7 +110,17 @@ export function DisputeCase({
               <p className="whitespace-pre-wrap">{resolution.notes}</p>
             </div>
           )}
-          {staff && isReviewerRole(user.role) && <StaffDecision dispute={d} userId={user._id} />}
+          {staffParty && (
+            <div className="space-y-2 border-t pt-4">
+              <p>{partyNotice}</p>
+              {staff && (
+                <Link className="underline" href={ROUTES.DISPUTE(d._id)}>
+                  Open my dispute
+                </Link>
+              )}
+            </div>
+          )}
+          {staff && isReviewerRole(user.role) && !staffParty && <StaffDecision dispute={d} userId={user._id} />}
           {!staff && buyer && <BuyerDecision dispute={d} />}
         </section>
         <DisputeChat dispute={d} userId={user._id} />

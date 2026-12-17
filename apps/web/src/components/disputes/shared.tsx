@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
+import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../../convex/_generated/api";
 
@@ -30,8 +31,11 @@ export function DisputeAccess({ children }: { children: (user: AccountUser) => R
   );
 }
 
+export const partyNotice = "You are part of this dispute, so another staff member must decide it.";
+
 // Ordinary server errors can be redacted. Only translate recognized reasons.
 export function disputeFailure(error: unknown, fallback: string) {
+  if (error instanceof ConvexError && error.data === partyNotice) return partyNotice;
   const message = error instanceof Error ? error.message : "";
   if (/Escrow (not found|is no longer holding|cannot be disputed)/.test(message))
     return "Escrow is unavailable for this action. Check the order or contact support.";
