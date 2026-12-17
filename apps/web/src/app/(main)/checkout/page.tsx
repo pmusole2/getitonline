@@ -27,7 +27,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ROUTES, ZAMBIAN_PROVINCES } from "@/lib/constants";
-import { formatZMW } from "@gettitonline/shared";
+import {
+  formatZMW,
+  checkoutPoints,
+  checkoutPayerPhoneValid,
+  detectProvider,
+  type MobileMoneyProvider,
+} from "@gettitonline/shared";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { usePaymentAvailability } from "@/hooks/usePaymentAvailability";
 import { useWalletCheckout } from "@/hooks/useWalletCheckout";
@@ -95,6 +101,17 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
   const wallet = useQuery(
     api.wallet.getWallet,
     user._id ? { userId: user._id } : "skip",
+  );
+  const loyalty = useQuery(api.loyalty.getMyLoyaltyAccount, {});
+  const [pointsInput, setPointsInput] = useState("");
+  const requested = pointsInput === "" ? 0 : checkoutPoints(pointsInput);
+  const validPoints =
+    requested !== null &&
+    (requested === 0 || requested <= (loyalty?.pointsBalance ?? 0));
+  const [mobile, setMobile] = useState(false);
+  const [payer, setPayer] = useState(user.phone ?? "");
+  const [provider, setProvider] = useState<MobileMoneyProvider | null>(() =>
+    detectProvider(payer),
   );
   const methods = useQuery(api.delivery.listDeliveryMethods, {});
   const subtotal = cart?.subtotal ?? 0;
@@ -182,10 +199,11 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
     cartIdentity,
     mergeReady,
     selectors:
-      deliveryReady && cart && cart.items.length > 0
+      validPoints && deliveryReady && cart && cart.items.length > 0
         ? {
             source: "cart",
             shippingAddress,
+            ...(requested ? { loyaltyPoints: requested } : {}),
             ...(selectedEligible
               ? { deliveryMethodId: selectedMethod._id }
               : {}),
@@ -197,6 +215,7 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
         : null,
     available: paymentsAvailable,
     balance: wallet?.balance,
+    mobileMoney: mobile ? { phone: payer, operator: provider } : undefined,
   });
   const quote = checkout.quote;
   const balanceCents = walletBalanceCents(wallet?.balance);
@@ -316,23 +335,42 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
       {checkout.retained && (
         <Card className="mb-6">
           <CardHeader>
-            <CardTitle>Retained wallet checkout</CardTitle>
+            <CardTitle>
+              {checkout.retained.record.kind === "checkout_collection"
+                ? "Mobile money payment"
+                : "Retained wallet checkout"}
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            <p>
-              This checkout is retained. Do not start another payment. Refresh
-              its status or contact support.
-            </p>
-            {checkout.status?.result === "review" ||
-            (checkout.status?.result === "found" &&
-              (checkout.status.reviewNeeded ||
-                checkout.status.application === "review")) ? (
+            {checkout.busy && checkout.approved ? (
+              <p role="status">Sending payment request…</p>
+            ) : checkout.failed ? (
+              <p role="status">
+                Payment failed or was cancelled. Review your order before trying
+                again.
+              </p>
+            ) : checkout.status?.result === "review" ||
+              (checkout.status?.result === "found" &&
+                (checkout.status.reviewNeeded ||
+                  checkout.status.application === "review")) ? (
+              <p>Payment needs review. Contact support before paying again.</p>
+            ) : checkout.status?.result === "found" &&
+              checkout.retained.record.kind === "checkout_collection" &&
+              checkout.status.kind === "checkout_collection" &&
+              checkout.status.source === "cart" &&
+              checkout.status.requestId ===
+                checkout.retained.record.requestId &&
+              checkout.status.application === "pending" &&
+              checkout.status.providerStatus === "pending" ? (
               <p>
-                Payment needs review. Accounting history does not confirm
-                completion.
+                Waiting for approval. Approve the payment on your phone, then
+                check status.
               </p>
             ) : (
-              <p>Payment completion has not been verified.</p>
+              <p>
+                Payment status is unknown. Do not pay again. Check status or
+                contact support.
+              </p>
             )}
             {checkout.status?.result === "found" && (
               <p>
@@ -346,8 +384,17 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
               onClick={() => void checkout.refresh()}
               disabled={checkout.busy}
             >
-              Refresh checkout status
+              Check status
             </Button>
+            {checkout.failed && (
+              <Button
+                variant="outline"
+                disabled={checkout.busy || !paymentsAvailable}
+                onClick={() => void checkout.retry()}
+              >
+                Start a new attempt
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -360,8 +407,8 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
         <Card className="mb-6">
           <CardContent>
             <p>
-              Wallet purchase completed and accounting verified. Approved
-              refunds are credited to your marketplace wallet.
+              Payment completed and accounting verified. Approved refunds are
+              credited to your marketplace wallet.
             </p>
             <Link href={ROUTES.ORDERS}>View orders</Link>
           </CardContent>
@@ -686,18 +733,91 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
               </Card>
               <Card>
                 <CardHeader>
-                  <CardTitle>Pay with Wallet</CardTitle>
+                  <CardTitle>Payment method</CardTitle>
                 </CardHeader>
-                <CardContent>
-                  <p>Current balance: {formatZMW(wallet?.balance ?? 0)}</p>
-                  {quote &&
-                    (balanceCents === null ||
-                      balanceCents < quote.totalAmountCents) && (
-                      <p>
-                        Insufficient or unavailable wallet balance for this
-                        canonical quote.
-                      </p>
-                    )}
+                <CardContent className="space-y-4">
+                  <RadioGroup
+                    aria-label="Payment method"
+                    value={mobile ? "mobile" : "wallet"}
+                    onValueChange={(value) => setMobile(value === "mobile")}
+                  >
+                    <div className="flex items-center gap-2">
+                      <RadioGroupItem id="wallet" value="wallet" />
+                      <Label htmlFor="wallet">Wallet</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <RadioGroupItem id="mobile" value="mobile" />
+                      <Label htmlFor="mobile">Mobile money</Label>
+                    </div>
+                  </RadioGroup>
+                  {mobile ? (
+                    <>
+                      <Label htmlFor="payer">Payer phone number</Label>
+                      <Input
+                        id="payer"
+                        type="tel"
+                        autoComplete="off"
+                        value={payer}
+                        onChange={(event) => {
+                          setPayer(event.target.value);
+                          setProvider(detectProvider(event.target.value));
+                        }}
+                      />
+                      {!checkoutPayerPhoneValid(payer) && (
+                        <p role="alert">Enter a valid Zambian mobile number.</p>
+                      )}
+                      <RadioGroup
+                        aria-label="Mobile network"
+                        className="flex flex-wrap gap-4"
+                        value={provider ?? ""}
+                        onValueChange={(value) => {
+                          if (
+                            value === "mtn" ||
+                            value === "airtel" ||
+                            value === "zamtel"
+                          ) {
+                            setProvider(value);
+                          }
+                        }}
+                      >
+                        {(["mtn", "airtel", "zamtel"] as const).map(
+                          (network) => (
+                            <div
+                              key={network}
+                              className="flex items-center gap-2"
+                            >
+                              <RadioGroupItem value={network} id={network} />
+                              <Label htmlFor={network}>
+                                {
+                                  {
+                                    mtn: "MTN",
+                                    airtel: "Airtel",
+                                    zamtel: "Zamtel",
+                                  }[network]
+                                }
+                              </Label>
+                            </div>
+                          ),
+                        )}
+                      </RadioGroup>
+                      {!provider && <p>Choose your mobile network.</p>}
+                      {quote?.totalAmountCents === 0 && (
+                        <p>Choose Wallet for a zero total.</p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p>Current balance: {formatZMW(wallet?.balance ?? 0)}</p>
+                      {quote &&
+                        (balanceCents === null ||
+                          balanceCents < quote.totalAmountCents) && (
+                          <p>
+                            Insufficient or unavailable wallet balance for this
+                            canonical quote.
+                          </p>
+                        )}
+                    </>
+                  )}
                   <p>
                     Payment is held in escrow. Approved refunds credit your
                     marketplace wallet.
@@ -710,6 +830,25 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
                 <CardTitle>Order Summary</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <Label htmlFor="loyalty">
+                  Loyalty points (
+                  {loyalty === undefined
+                    ? "loading…"
+                    : (loyalty?.pointsBalance ?? 0) + " available"}
+                  )
+                </Label>
+                <Input
+                  id="loyalty"
+                  inputMode="numeric"
+                  value={pointsInput}
+                  onChange={(event) => setPointsInput(event.target.value)}
+                  aria-invalid={!validPoints}
+                />
+                {!validPoints && (
+                  <p role="alert">
+                    Enter a whole number from zero to your available balance.
+                  </p>
+                )}
                 <Label htmlFor="promoCode">Promo Code</Label>
                 <div className="flex gap-2">
                   <Input
@@ -753,6 +892,9 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
                   <>
                     <p>Subtotal: {formatZMW(quote.subtotalCents / 100)}</p>
                     <p>Promo Discount: {formatZMW(quote.promoCents / 100)}</p>
+                    <p>
+                      Loyalty discount: {formatZMW(quote.loyaltyCents / 100)}
+                    </p>
                     <p>Shipping: {formatZMW(quote.shippingCents / 100)}</p>
                     <p>
                       Platform Fee: {formatZMW(quote.platformFeeCents / 100)}
@@ -770,28 +912,34 @@ function CheckoutContent({ user }: { user: AccountUser }): JSX.Element {
                     new backend.
                   </p>
                 )}
-                <Button
-                  onClick={checkout.approve}
-                  disabled={!checkout.canApprove || checkout.approved}
-                >
-                  Approve{" "}
-                  {quote ? formatZMW(quote.totalAmountCents / 100) : "quote"}
-                </Button>
-                <Button
-                  className="w-full"
-                  onClick={() => void checkout.submit()}
-                  disabled={!checkout.canSubmit}
-                >
-                  {checkout.busy
-                    ? "Processing..."
-                    : checkout.approved && quote
-                      ? `Pay ${formatZMW(quote.totalAmountCents / 100, { minimumFractionDigits: 2 })}`
-                      : "Place Order"}
-                </Button>
-                <p className="text-xs">
-                  Review the canonical items, address, delivery and total, then
-                  explicitly approve before paying.
-                </p>
+                {!checkout.retained && !checkout.blocked && (
+                  <>
+                    <Button
+                      onClick={checkout.approve}
+                      disabled={!checkout.canApprove || checkout.approved}
+                    >
+                      Approve{" "}
+                      {quote
+                        ? formatZMW(quote.totalAmountCents / 100)
+                        : "quote"}
+                    </Button>
+                    <Button
+                      className="w-full"
+                      onClick={() => void checkout.submit()}
+                      disabled={!checkout.canSubmit}
+                    >
+                      {checkout.busy
+                        ? "Processing..."
+                        : checkout.approved && quote
+                          ? `Pay ${formatZMW(quote.totalAmountCents / 100, { minimumFractionDigits: 2 })}`
+                          : "Place Order"}
+                    </Button>
+                    <p className="text-xs">
+                      Review the canonical items, address, delivery and total,
+                      then explicitly approve before paying.
+                    </p>
+                  </>
+                )}
               </CardFooter>
             </Card>
           </div>

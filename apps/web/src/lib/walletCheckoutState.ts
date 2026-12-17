@@ -3,7 +3,11 @@ import type { api } from "../../../../convex/_generated/api";
 
 export type CheckoutSelectors = Pick<
   FunctionArgs<typeof api.checkoutQuote.quoteCheckout>,
-  "shippingAddress" | "deliveryMethodId" | "pickupPointId" | "promoCode"
+  | "shippingAddress"
+  | "deliveryMethodId"
+  | "pickupPointId"
+  | "promoCode"
+  | "loyaltyPoints"
 > & { source: "cart" };
 export type CheckoutQuoteResult = FunctionReturnType<
   typeof api.checkoutQuote.quoteCheckout
@@ -21,7 +25,7 @@ export type PurchaseResult = FunctionReturnType<
 
 export interface CheckoutRecord {
   version: 1;
-  kind: "wallet_purchase";
+  kind: "wallet_purchase" | "checkout_collection";
   requestId: string;
 }
 
@@ -70,7 +74,7 @@ export function parseCheckoutRecord(raw: string): CheckoutRecord | null {
       !("version" in value) ||
       value.version !== 1 ||
       !("kind" in value) ||
-      value.kind !== "wallet_purchase"
+      (value.kind !== "wallet_purchase" && value.kind !== "checkout_collection")
     ) {
       return null;
     }
@@ -82,13 +86,15 @@ export function parseCheckoutRecord(raw: string): CheckoutRecord | null {
       return null;
     }
 
-    return { version: 1, kind: "wallet_purchase", requestId: value.requestId };
+    return { version: 1, kind: value.kind, requestId: value.requestId };
   } catch {
     return null;
   }
 }
 
-export function createCheckoutRecord(): CheckoutRecord {
+export function createCheckoutRecord(
+  kind: CheckoutRecord["kind"] = "wallet_purchase",
+): CheckoutRecord {
   // Never substitute Math.random, timestamps, or a counter for secure randomness.
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
@@ -98,7 +104,7 @@ export function createCheckoutRecord(): CheckoutRecord {
 
   return {
     version: 1,
-    kind: "wallet_purchase",
+    kind,
     requestId: `checkout_${random}`,
   };
 }
@@ -123,12 +129,15 @@ export function normalizeCheckoutSelectors(
   }
 
   return {
-    source: "cart",
+    source: value.source,
     shippingAddress,
     ...(value.deliveryMethodId
       ? { deliveryMethodId: value.deliveryMethodId }
       : {}),
     ...(value.pickupPointId ? { pickupPointId: value.pickupPointId } : {}),
+    ...(value.loyaltyPoints !== undefined
+      ? { loyaltyPoints: value.loyaltyPoints }
+      : {}),
     ...(value.promoCode?.trim() ? { promoCode: value.promoCode.trim() } : {}),
   };
 }
@@ -151,12 +160,13 @@ export function walletBalanceCents(value: number | undefined): number | null {
 }
 
 export interface ExpectedPurchase {
+  amountCents?: number;
   quoteKey: string;
   operationId?: Extract<PurchaseResult, { ok: true }>["operationId"];
   orderIds?: Extract<PurchaseResult, { ok: true }>["orderIds"];
 }
 
-export function isCheckoutSuccess(
+function matchesCheckout(
   status: CheckoutStatus,
   record: CheckoutRecord,
   expected?: ExpectedPurchase,
@@ -171,13 +181,16 @@ export function isCheckoutSuccess(
   }
   if (
     status.requestId !== record.requestId ||
-    status.kind !== "wallet_purchase" ||
+    status.kind !== record.kind ||
     status.source !== "cart"
   ) {
     return false;
   }
   if (
-    status.status !== "succeeded" ||
+    !Number.isSafeInteger(status.amountCents) ||
+    status.amountCents < 0 ||
+    (expected?.amountCents !== undefined &&
+      expected.amountCents !== status.amountCents) ||
     status.application !== "applied" ||
     !status.accountingApplied
   ) {
@@ -205,4 +218,29 @@ export function isCheckoutSuccess(
   }
 
   return true;
+}
+
+export function isCheckoutSuccess(
+  status: CheckoutStatus,
+  record: CheckoutRecord,
+  expected?: ExpectedPurchase,
+): boolean {
+  return (
+    matchesCheckout(status, record, expected) &&
+    status?.result === "found" &&
+    status.status === "succeeded"
+  );
+}
+
+export function isCollectionFailure(
+  status: CheckoutStatus,
+  record: CheckoutRecord,
+  expected?: ExpectedPurchase,
+): boolean {
+  return (
+    record.kind === "checkout_collection" &&
+    matchesCheckout(status, record, expected) &&
+    status?.result === "found" &&
+    (status.status === "failed" || status.status === "cancelled")
+  );
 }
