@@ -609,6 +609,9 @@ test("directory and verified bank registration work while payments are disabled"
   assert.equal(saved.accountName, "Fixture");
   assert.equal(saved.accountNumber, destination.accountNumber);
   assert.equal(calls, 2);
+  action(() => { throw new ConvexError({ code: "resolution_failed" }); });
+  await act(async () => { await dest().register(destination); });
+  assert.match(dest().notice, /provider.*unavailable.*bank and account number/i);
 });
 
 test("banned accounts cannot list, register, look up banks or initiate withdrawals", async (t) => {
@@ -691,11 +694,5 @@ test("destination refusal distinguishes invalid details, possible outages and un
     });
     assert.match(views[0].destinations.notice, expected);
     if (code === "invalid_destination") assert.doesNotMatch(views[0].destinations.notice, /provider/i);
-    if (code === "resolution_failed") {
-      await act(async () => {
-        await views[0].destinations.register({ type: "bank_account", bankId: "bank", accountNumber: "0012345" });
-      });
-      assert.match(views[0].destinations.notice, /provider.*unavailable.*bank and account number/i);
-    }
   }
 });
