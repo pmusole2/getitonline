@@ -38,10 +38,18 @@ export default function CategoryPage() {
 
   // Get products in category
   const level = category?.level ?? (category?.parentId ? "l2" : "l1");
-  const sub = useQuery(api.products.getProductsBySubcategory,
-    category && level === "l2" ? {subcategoryId: category._id, limit} : "skip");
-  const classification = useQuery(api.products.getProductsByClassification,
-    category && level === "l3" ? {classificationId: category._id, limit} : "skip");
+  const sub = useQuery(
+    api.products.getProductsBySubcategory,
+    category && level === "l2"
+      ? { subcategoryId: category._id, limit }
+      : "skip",
+  );
+  const classification = useQuery(
+    api.products.getProductsByClassification,
+    category && level === "l3"
+      ? { classificationId: category._id, limit }
+      : "skip",
+  );
   const products = useQuery(
     api.products.getProductsByCategory,
     category?._id && level === "l1"
@@ -129,10 +137,21 @@ export default function CategoryPage() {
         </div>
       )}
 
-      {category === null ? <p>Category not found.</p> :
+      {category === null ? (
+        <p>Category not found.</p>
+      ) : (
         <Suspense fallback={<Skeleton className="h-36" />}>
-          <Discovery products={level === "l3" ? classification : level === "l2" ? sub : products?.items} />
-        </Suspense>}
+          <Discovery
+            products={
+              level === "l3"
+                ? classification
+                : level === "l2"
+                  ? sub
+                  : products?.items
+            }
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
