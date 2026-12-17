@@ -23,6 +23,7 @@ const webSource = repoFile("apps/web/src");
 
 const PROTECTED_QUERIES: readonly string[] = [
   "cart.getCartCount",
+  "conversations.getUnreadConversationCount",
   "notifications.getUnreadCount",
   "vendors.getMyVendorProfile",
 ];
@@ -79,6 +80,7 @@ function openHeader(access: Access, guestCount = 0) {
       }),
     },
     packages: {
+      "next-themes": { useTheme: () => ({ theme: "light" }) },
       "@gettitonline/shared": withFallback({ resolveAccountAccess }),
     },
   });
@@ -86,6 +88,13 @@ function openHeader(access: Access, guestCount = 0) {
     repoFile("apps/web/src/components/common/Header.tsx"),
   ).Header;
   return {
+    renderAdmin: () =>
+      harness.render(
+        harness.load(
+          repoFile("apps/web/src/components/admin/layout/AdminHeader.tsx"),
+        ).AdminHeader,
+        { user: account("admin", false) },
+      ),
     render: (): RenderResult => harness.render(Header, {}),
   };
 }
@@ -100,6 +109,21 @@ function issuedProtectedQueries(result: RenderResult): string[] {
 }
 
 describe("Header protected queries", () => {
+  it("the admin bell queries only for a ready account", () => {
+    for (const access of [
+      "signed-out",
+      "pending",
+      "recovery",
+      "banned",
+      "ready",
+    ] as const) {
+      assert.deepEqual(
+        issuedProtectedQueries(openHeader(access).renderAdmin()),
+        access === "ready" ? ["notifications.getUnreadCount"] : [],
+      );
+    }
+  });
+
   it("a banned account issues none of its protected queries", () => {
     const result = openHeader("banned").render();
 
@@ -126,11 +150,13 @@ describe("Header protected queries", () => {
     assert.ok(textOf(result.tree).includes("3"), textOf(result.tree));
   });
 
-  it("a ready account queries cart and vendor profile without notifications", () => {
+  it("a ready account queries cart, unread conversations, notifications and vendor profile", () => {
     const issued = issuedProtectedQueries(openHeader("ready").render());
 
     assert.deepEqual([...issued].sort(), [
       "cart.getCartCount",
+      "conversations.getUnreadConversationCount",
+      "notifications.getUnreadCount",
       "vendors.getMyVendorProfile",
     ]);
   });

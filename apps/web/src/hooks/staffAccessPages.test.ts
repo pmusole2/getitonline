@@ -25,6 +25,8 @@ const PAGES = [
     file: "page.tsx",
     queries: [
       "orders.getOrderStats",
+      "transactions.getTransactionStats",
+      "transactions.getPlatformFinancialSummary",
       "escrow.getEscrowStats",
       "disputes.getDisputeStats",
       "products.getPendingReviewListings",
@@ -296,7 +298,7 @@ for (const [state, override, copy] of denied) {
     assert.ok(textOf(result.tree).includes(copy), textOf(result.tree));
   });
 }
-test("ready moderator layout keeps route access without header queries", () => {
+test("ready moderator layout keeps route access with only the unread bell query", () => {
   const screen = open(adminRoot + "layout.tsx", {
     user: fixture({
       _id: "users|mod",
@@ -311,7 +313,7 @@ test("ready moderator layout keeps route access without header queries", () => {
       .filter((call) => call.args !== "skip")
       .map((call) => call.name)
       .sort(),
-    [],
+    ["notifications.getUnreadCount"],
   );
   assert.ok(textOf(result.tree).includes("Reviewer child"));
 });

@@ -24,7 +24,7 @@ import {
   type VariantCombinationPatch,
   type VariantStatus,
   type VariantValidationIssue,
-} from './productVariantDomain';
+} from '@gettitonline/shared';
 
 export interface ProductVariantEditorProps {
   attributes: VariantAttribute[];

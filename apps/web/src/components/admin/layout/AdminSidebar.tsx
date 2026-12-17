@@ -9,6 +9,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   LayoutDashboard,
   FolderTree,
+  ShoppingCart,
+  Receipt,
+  Wallet,
   Users,
   ClipboardCheck,
   Store,
@@ -26,6 +29,14 @@ const sections = [
         href: ROUTES.ADMIN_DASHBOARD,
         icon: LayoutDashboard,
       },
+    ],
+  },
+  {
+    title: "Orders and finance",
+    items: [
+      { title: "Orders", href: ROUTES.ADMIN_ORDERS, icon: ShoppingCart },
+      { title: "Transactions", href: ROUTES.ADMIN_TRANSACTIONS, icon: Receipt },
+      { title: "Escrow", href: ROUTES.ADMIN_ESCROW, icon: Wallet },
     ],
   },
   {

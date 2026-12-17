@@ -178,7 +178,7 @@ function ListingTable({
       </TableHeader>
       <TableBody>
         {products.map((product) => (
-          <TableRow key={product._id}>
+          <TableRow key={product._id} id={`listing-${product._id}`} className="scroll-mt-20 target:bg-accent">
             <TableCell className="font-medium">{product.title}</TableCell>
             <TableCell>
               <Badge variant={productStatusCopy[product.status].variant}>
@@ -477,9 +477,14 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             <h1 className="text-2xl font-bold">{title}</h1>
             <p className="text-muted-foreground">{subtitle}</p>
           </div>
-          <Button asChild>
-            <Link href={ROUTES.CREATE_LISTING}>Add Listing</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href={ROUTES.SELLER_ORDERS}>View Orders</Link>
+            </Button>
+            <Button asChild>
+              <Link href={ROUTES.CREATE_LISTING}>Add Listing</Link>
+            </Button>
+          </div>
         </div>
 
         <div className="mb-6 grid gap-4 md:grid-cols-5">

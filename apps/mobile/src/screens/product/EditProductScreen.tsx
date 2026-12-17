@@ -28,7 +28,7 @@ import {
   type VariantAttribute,
   type VariantCombination,
   type VariantCombinationPatch,
-} from './productVariantDomain';
+} from '@gettitonline/shared';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EditProduct'>;
 type AvailabilityStatus = 'in_stock' | 'low_stock' | 'out_of_stock' | 'preorder';

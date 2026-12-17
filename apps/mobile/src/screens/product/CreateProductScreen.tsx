@@ -33,7 +33,7 @@ import {
   validateVariantDraft,
   type VariantAttribute,
   type VariantCombinationPatch,
-} from './productVariantDomain';
+} from '@gettitonline/shared';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateProduct'>;
 type ListingStatus = 'draft' | 'pending_review';
