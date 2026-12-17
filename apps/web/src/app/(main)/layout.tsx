@@ -1,4 +1,4 @@
-import { Header } from "@/components/common/Header";
+import { PinkieChat } from "@/components/ai/PinkieChat";
 import { Footer } from "@/components/common/Footer";
 
 export default function MainLayout({
@@ -7,10 +7,9 @@ export default function MainLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col">
-      <Header />
+    <PinkieChat>
       <main className="flex-1">{children}</main>
       <Footer />
-    </div>
+    </PinkieChat>
   );
 }

@@ -64,7 +64,7 @@ export function AiConsentDialog({
         if (!nextOpen) onDecline();
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto motion-reduce:animate-none">
         <DialogHeader>
           <DialogTitle>{disclosure.title}</DialogTitle>
           <DialogDescription asChild>
