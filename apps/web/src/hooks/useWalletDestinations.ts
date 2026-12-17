@@ -90,11 +90,13 @@ export function useWalletDestinations(current: () => boolean) {
             await client.action(provider.registerPaymentAccount, { destination });
           } catch (error) {
             const code = error instanceof ConvexError ? error.data?.code : undefined;
-            if (code === "resolution_failed" || code === "invalid_destination")
-              message = destination.type === "mobile_money"
-                ? "Could not verify this mobile account. Check the number and network."
-                : "Could not verify this bank account. Check the bank and account number.";
-            else if (code === "not_started") message = "Destination verification is temporarily unavailable.";
+            if (code === "resolution_failed" || code === "invalid_destination") {
+              const mobile = destination.type === "mobile_money";
+              const details = mobile ? "number and network" : "bank and account number";
+              message = code === "resolution_failed"
+                ? `Verification failed. The provider may be temporarily unavailable. Check the ${details} or try again later.`
+                : `Could not verify this ${mobile ? "mobile" : "bank"} account. Check the ${details}.`;
+            } else if (code === "not_started") message = "Destination verification is temporarily unavailable.";
             else message = "Could not confirm registration. Check the saved list before trying again.";
           }
           if (!valid()) return;
