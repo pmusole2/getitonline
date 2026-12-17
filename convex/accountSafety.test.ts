@@ -579,7 +579,7 @@ test('the seller approves a return and the resolution records their own ID', asy
 
   const reviewed = await reviewHandler(createCtx(db, 'clerk_seller'), {
     ...reviewInput,
-    resolution: { type: 'refund', amount: 10 },
+    resolution: { type: 'replacement' },
   });
   assert.equal(reviewed?.status, 'approved');
   assert.equal(reviewed?.resolution?.resolvedByUserId, 'users|seller');

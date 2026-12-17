@@ -1,9 +1,10 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { applyEscrowAccounting } from "./lib/escrowAccounting";
 import { requireUser } from "./lib/auth";
-import { canActAsCompanySeller, ensureAdminActor } from "./lib/platform";
+import { canActAsCompanySeller, ensureAdminActor, isReviewerRole } from "./lib/platform";
 
 async function notifyUser(
   ctx: MutationCtx,
@@ -422,12 +423,119 @@ export const reviewReturnRequest = mutation({
     }
 
     const canReview =
-      actor.role === "admin" ||
-      actor.role === "moderator" ||
+      isReviewerRole(actor.role) ||
       returnRequest.sellerId === actor._id ||
       (await canActAsCompanySeller(ctx, actor, returnRequest.sellerId));
     if (!canReview) {
       throw new Error("Unauthorized");
+    }
+
+    const from = returnRequest.status;
+    const to = args.status;
+    if (
+      (to === "refunded" && args.resolution && args.resolution.type !== "refund") ||
+      (to !== "refunded" && args.resolution?.type === "refund")
+    ) {
+      throw new ConvexError("A refund resolution requires a matching refund action.");
+    }
+    if (to === "refunded") {
+      if (from !== "received" && from !== "refunded") {
+        throw new ConvexError("Invalid return transition. Receive the return before refunding it.");
+      }
+      const order = await ctx.db.get(returnRequest.orderId);
+      if (!order || order.buyerId !== returnRequest.buyerId || order.sellerId !== returnRequest.sellerId) {
+        throw new ConvexError("Return and order records do not match. Contact support.");
+      }
+      const escrows = await ctx.db
+        .query("escrow")
+        .withIndex("by_order", (q) => q.eq("orderId", order._id))
+        .collect();
+      const escrow = escrows[0];
+      if (escrows.length !== 1 || !escrow || escrow.buyerId !== order.buyerId || escrow.sellerId !== order.sellerId) {
+        throw new ConvexError("Cannot verify a single escrow for this order. Contact support.");
+      }
+
+      const dispute = await ctx.db
+        .query("disputes")
+        .withIndex("by_order", (q) => q.eq("orderId", order._id))
+        .first();
+      if (dispute) {
+        throw new ConvexError("An order with a dispute cannot be refunded here. Contact support.");
+      }
+
+      // The writer validates partial amounts in exact cents against the funded gross.
+      const amount = args.resolution?.amount;
+      const full = amount === undefined || amount === escrow.grossAmount;
+      // A partial refund releases the remainder to the seller.
+      if (!full && (actor._id === order.sellerId || !isReviewerRole(actor.role))) {
+        throw new ConvexError(
+          "Invalid refund amount. Only an independent admin or moderator can issue a partial refund."
+        );
+      }
+      const finalStatus = full ? "cancelled" : "completed";
+      if (from === "refunded") {
+        // Historical status-only refunds are not evidence of payment. Only replay
+        // a matching applied decision, never initiate accounting from a marker.
+        if (
+          escrow.lifecycleProof?.state.kind !== "applied" ||
+          returnRequest.resolution?.type !== "refund" ||
+          returnRequest.resolution.amount !== escrow.refundAmount ||
+          returnRequest.resolution.resolvedAt !== escrow.lifecycleProof.state.appliedAt
+        ) {
+          throw new ConvexError("Cannot verify this previous refund. Contact support.");
+        }
+        if (
+          order.status !== finalStatus ||
+          escrow.status !== (full ? "refunded" : "partially_refunded") ||
+          (amount ?? escrow.grossAmount) !== escrow.refundAmount
+        ) {
+          throw new ConvexError("Refund conflicts with the previous decision. Contact support.");
+        }
+      } else if (
+        order.status !== "delivered" ||
+        escrow.status !== "held" ||
+        escrow.releasedAt !== undefined ||
+        escrow.sellerPayoutTransactionId !== undefined ||
+        escrow.refundAmount !== undefined
+      ) {
+        throw new ConvexError("Refunds require a delivered order with funds still held in escrow. Contact support.");
+      }
+
+      const result = await applyEscrowAccounting(ctx, escrow, actor, full ? "full_refund" : "partial_refund", amount);
+      if (result.application === "review") {
+        return { ...returnRequest, accountingOutcome: "review" as const };
+      }
+      if (from === "refunded") {
+        return { ...returnRequest, accountingOutcome: "applied" as const };
+      }
+      if (!result.newlyApplied) {
+        throw new ConvexError("Cannot verify a new refund for this return. Contact support.");
+      }
+
+      // As with dispute refunds, leave stock untouched. Accounting already
+      // notified the buyer of the actual amount and any seller remainder.
+      const now = result.escrow.updatedAt;
+      await ctx.db.patch(order._id, { status: finalStatus, updatedAt: now });
+      await ctx.db.patch(returnRequest._id, {
+        status: to,
+        resolution: {
+          ...args.resolution,
+          type: "refund",
+          amount: result.escrow.refundAmount,
+          resolvedByUserId: actor._id,
+          resolvedAt: now,
+        },
+        updatedAt: now,
+      });
+      return { ...(await ctx.db.get(returnRequest._id)), accountingOutcome: "applied" as const };
+    }
+
+    if (
+      !(from === "requested" && (to === "approved" || to === "rejected")) &&
+      !((from === "approved" || from === "in_transit") && to === "received") &&
+      !(from === "received" && to === "closed")
+    ) {
+      throw new ConvexError("Invalid return status transition.");
     }
 
     await ctx.db.patch(args.returnRequestId, {
@@ -438,7 +546,9 @@ export const reviewReturnRequest = mutation({
             resolvedByUserId: actor._id,
             resolvedAt: Date.now(),
           }
-        : returnRequest.resolution,
+        : returnRequest.resolution?.type === "refund"
+          ? undefined
+          : returnRequest.resolution,
       updatedAt: Date.now(),
     });
 
