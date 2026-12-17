@@ -1,3 +1,5 @@
+import { ConvexError } from "convex/values";
+import { formatZMW } from "@gettitonline/shared";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -37,13 +39,14 @@ function setup(page = "orders/[id]") {
   controls.params = { id: order._id };
   controls.queries = {
     "orders.getOrder": order,
-    "vendors.getMyVendorProfile": { status: "approved" },
+    "vendors.getMyVendorProfile": { ownerUserId: seller._id, status: "approved" },
     "orders.getSellerOrders": [],
     "orders.getManagedCatalogOrders": [],
   };
   const harness = createHarness({
     controls,
     effects: true,
+    packages: { "convex/values": { ConvexError }, "@gettitonline/shared": { formatZMW } },
     aliases: { "@/": src },
     files: {
       [src + "hooks/useAccountAccess.ts"]: {
@@ -225,4 +228,152 @@ test("company staff process a company order and notify the buyer, admins cannot 
   const content = textOf(render().tree);
   assert.match(content, /Private Street/);
   assert.doesNotMatch(content, /Start Processing/);
+});
+
+const received = {
+  _id: "returns|1",
+  status: "received",
+  orderId: order._id,
+  buyerId: order.buyerId,
+  sellerId: seller._id,
+  reason: "wrong_item",
+  description: "Synthetic return",
+};
+
+function refundSetup() {
+  const page = setup("sell/returns");
+  page.controls.queries["delivery.getReturnRequests"] = [received];
+  page.controls.queries["escrow.getEscrowByOrder"] = { ...received, grossAmount: 125.75 };
+  click(page.render(), "Refund buyer");
+  return page;
+}
+
+test("full refund requires confirmation, one submission and both accounting proofs", async () => {
+  for (const [outcome, status, expected] of [
+    ["applied", "refunded", "Buyer refunded."],
+    ["applied", "received", "Refund unconfirmed"],
+    ["review", "received", "Refund pending review"],
+    [null, "refunded", "Refund unconfirmed"],
+    ["refused", "received", "Escrow released"],
+  ] as const) {
+    const { render, controls, settle } = refundSetup();
+    const calls: unknown[] = [];
+    controls.mutations["delivery.reviewReturnRequest"] = async (args) => {
+      calls.push(args);
+      if (outcome === "refused") throw new ConvexError("Escrow released");
+      return { accountingOutcome: outcome, status };
+    };
+    const view = render();
+    assert.match(textOf(view.tree), /125\.75/);
+    assert.equal(controls.calls.filter((c) => c.name.startsWith("mutation:")).length, 0);
+    click(view, "Confirm full refund");
+    click(view, "Confirm full refund");
+    await settle();
+    assert.deepEqual(calls, [{ returnRequestId: received._id, status: "refunded" }]);
+    const content = textOf(render().tree);
+    assert.ok(content.includes(expected), content);
+    if (expected !== "Buyer refunded.") assert.doesNotMatch(content, /Buyer refunded/);
+  }
+});
+
+test("seller changes clear return data and invalidate an open confirmation", () => {
+  const { render, controls } = refundSetup();
+  const stale = render();
+  assert.match(textOf(stale.tree), /Synthetic return/);
+  controls.auth.user = { ...seller, _id: "users|other", clerkId: "other" };
+  assert.doesNotMatch(textOf(render().tree), /Synthetic return|125\.75/);
+  click(stale, "Confirm full refund");
+  assert.equal(controls.calls.filter((c) => c.name.startsWith("mutation:")).length, 0);
+});
+
+test("only sellers read returns and reviews, staff use the company identity", () => {
+  for (const path of ["sell/returns", "sell/reviews"]) {
+    const { render, controls } = setup(path);
+    controls.queries["vendors.getMyVendorProfile"] = null;
+    assert.deepEqual(
+      render()
+        .queryCalls.filter((q) => q.args !== "skip")
+        .map((q) => q.name),
+      ["vendors.getMyVendorProfile"],
+    );
+    controls.auth.user = { ...seller, role: "admin" };
+    controls.queries["platform.getStorefront"] = { companySellerUserId: "company" };
+    controls.queries["delivery.getReturnRequests"] = [
+      received,
+      { ...received, _id: "2", sellerId: "company", description: "Company item" },
+    ];
+    const view = render();
+    if (path === "sell/returns") {
+      assert.match(textOf(view.tree), /Company item/);
+      assert.doesNotMatch(textOf(view.tree), /Synthetic return/);
+    } else {
+      assert.deepEqual(view.queryCalls.find((q) => q.name === "reviews.getSellerReviews")?.args, {
+        sellerId: "company",
+      });
+    }
+  }
+});
+
+test("suspended vendors retain orders and both seller views include the full packing slip", () => {
+  const packed = {
+    ...order,
+    sellerPayout: 112.85,
+    deliveryMethodName: "Local courier",
+    shippingAddress: {
+      street: "Test Road",
+      city: "Test City",
+      province: "Test Province",
+      phone: "test-phone",
+    },
+    items: [
+      {
+        title: "Shirt",
+        quantity: 2,
+        selectedVariantOptions: [{ name: "Size", value: "L" }],
+        selectedAddOns: [{ name: "Gift box" }],
+      },
+    ],
+  };
+  for (const page of ["sell/orders", "orders/[id]"]) {
+    const { render, controls } = setup(page);
+    controls.queries["vendors.getMyVendorProfile"] = { ownerUserId: seller._id, status: "suspended" };
+    controls.queries["orders.getSellerOrders"] = [packed];
+    controls.queries["orders.getOrder"] = packed;
+    const content = textOf(render().tree);
+    for (const part of [
+      "Packing Slip",
+      order.orderNumber,
+      "processing",
+      "Local courier",
+      "Test Road",
+      "Test City",
+      "Test Province",
+      "test-phone",
+      "Shirt",
+      "Size: L",
+      "Gift box",
+      "x2",
+      "112.85",
+    ]) {
+      assert.ok(content.includes(part), part);
+    }
+  }
+});
+
+test("workspace selects seller escrow, inventory and orders by account", () => {
+  const { render, controls } = setup("sell");
+  controls.queries["vendors.getMyVendorProfile"] = { ownerUserId: seller._id, status: "approved", address: {} };
+  controls.queries["platform.getStorefront"] = { companySellerUserId: "company" };
+  for (const [role, sellerId, products, orders] of [
+    ["user", seller._id, "getMyListings", "getSellerOrders"],
+    ["catalog_manager", "company", "getManagedCatalogProducts", "getManagedCatalogOrders"],
+  ]) {
+    controls.auth.user = { ...seller, role };
+    const reads = render().queryCalls.filter((q) => q.args !== "skip");
+    assert.deepEqual(
+      reads.filter((q) => q.name.startsWith("products.") || q.name.startsWith("orders.")).map((q) => q.name),
+      [`products.${products}`, `orders.${orders}`],
+    );
+    assert.deepEqual(reads.find((q) => q.name === "escrow.getSellerPendingEscrow")?.args, { sellerId });
+  }
 });

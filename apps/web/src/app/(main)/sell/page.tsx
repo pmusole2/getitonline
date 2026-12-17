@@ -215,14 +215,15 @@ export default function SellDashboardPage() {
       />
     );
   }
-  return <SellDashboardContent user={access.user} />;
+  return <SellDashboardContent key={`${access.user.clerkId}:${access.user._id}:${access.user.role}`} user={access.user} />;
 }
 
 function SellDashboardContent({ user }: { user: AccountUser }) {
-  const vendorProfile = useQuery(
+  const profile = useQuery(
     api.vendors.getMyVendorProfile,
     user?._id && !user.isBanned ? {} : "skip"
   );
+  const vendorProfile = profile && profile.ownerUserId !== user._id ? undefined : profile;
   const submitApplication = useMutation(api.vendors.submitApplication);
   const uploadFile = useStorageUpload();
 
@@ -232,6 +233,11 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
     user?.role,
     vendorProfile?.status ?? null
   );
+
+  const storefront = useQuery(api.platform.getStorefront, isCompanyCatalogManager ? {} : "skip");
+  const sellerId = isCompanyCatalogManager ? storefront?.companySellerUserId : hasListingAccess && !isReviewerOnly ? user._id : null;
+  const escrow = useQuery(api.escrow.getSellerPendingEscrow, sellerId ? { sellerId } : "skip");
+  const [filter, setFilter] = useState("all");
 
   const companyProducts = useQuery(
     api.products.getManagedCatalogProducts,
@@ -243,13 +249,13 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
   );
   const vendorProducts = useQuery(
     api.products.getMyListings,
-    user?._id && !isCompanyCatalogManager && vendorProfile?.status === "approved"
+    sellerId && !isCompanyCatalogManager
       ? {}
       : "skip"
   );
   const vendorOrders = useQuery(
     api.orders.getSellerOrders,
-    user?._id && !isCompanyCatalogManager && vendorProfile?.status === "approved"
+    sellerId && !isCompanyCatalogManager
       ? { sellerId: user._id }
       : "skip"
   );
@@ -293,7 +299,9 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
 
   const stats = useMemo(
     () => ({
-      listings: listings.length,
+      inventory: listings.reduce((sum, item) => sum + item.price * item.quantity, 0),
+      fulfilment: orders.filter(o => ["paid", "processing", "shipped"].includes(o.status)).length,
+      pipeline: orders.reduce((sum, o) => ["paid", "processing", "shipped", "delivered", "completed"].includes(o.status) ? sum + o.sellerPayout : sum, 0),
       active: listings.filter((product) => product.status === "active").length,
       pending: listings.filter((product) => product.status === "pending_review")
         .length,
@@ -398,7 +406,7 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
     vendorProfile === undefined ||
     (isCompanyCatalogManager &&
       (companyProducts === undefined || companyOrders === undefined)) ||
-    (vendorProfile?.status === "approved" &&
+    (!isReviewerOnly && vendorProfile?.status === "approved" &&
       !isCompanyCatalogManager &&
       (vendorProducts === undefined || vendorOrders === undefined))
   ) {
@@ -434,15 +442,12 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
           <CardHeader>
             <CardTitle>Review Operations</CardTitle>
             <CardDescription>
-              Reviewer-Approvers handle vendor and listing review from the admin tools.
+              Review submitted listings before they go live.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 sm:flex-row">
             <Button asChild>
               <Link href={ROUTES.ADMIN_LISTING_REVIEW}>Review Listings</Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link href={ROUTES.ADMIN_DASHBOARD}>Open Admin Dashboard</Link>
             </Button>
           </CardContent>
         </Card>
@@ -452,11 +457,11 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
 
   if (hasListingAccess) {
     const title = isCompanyCatalogManager
-      ? "Company Catalog"
+      ? storefront?.companyDisplayName ?? "Company Catalog"
       : vendorProfile?.storeName || "My Store";
     const subtitle = isCompanyCatalogManager
-      ? "Manage official Gettitonline inventory."
-      : "Manage your vendor catalog and monitor review status.";
+      ? storefront?.isConfigured ? "Official storefront" : storefront ? "Storefront not configured" : "Loading storefront…"
+      : "Approved vendor";
 
     return (
       <div className="container py-6">
@@ -477,47 +482,41 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             <h1 className="text-2xl font-bold">{title}</h1>
             <p className="text-muted-foreground">{subtitle}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline">
-              <Link href={ROUTES.SELLER_ORDERS}>View Orders</Link>
-            </Button>
-            <Button asChild>
-              <Link href={ROUTES.CREATE_LISTING}>Add Listing</Link>
-            </Button>
-          </div>
+          <Button asChild><Link href={ROUTES.CREATE_LISTING}>Create listing</Link></Button>
         </div>
 
-        <div className="mb-6 grid gap-4 md:grid-cols-5">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Listings</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold">{stats.listings}</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Active</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold">{stats.active}</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Pending Review</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold">{stats.pending}</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Action Needed</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold">{stats.actionRequired}</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Orders</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold">{stats.orders}</CardContent>
-          </Card>
+        <nav aria-label="Seller tools" className="mb-6 flex flex-wrap gap-2">
+          {[
+            ["Orders", ROUTES.SELLER_ORDERS], ["Returns", ROUTES.SELLER_RETURNS],
+            ["Reviews", ROUTES.SELLER_REVIEWS], ["Payouts", ROUTES.WALLET], ["Messages", ROUTES.MESSAGES], ["Disputes", ROUTES.DISPUTES],
+            ...(user.role === "admin" ? [
+              ["Review listings", ROUTES.ADMIN_LISTING_REVIEW], ["Dashboard", ROUTES.ADMIN_DASHBOARD],
+              ["Users", ROUTES.ADMIN_USERS], ["Stores", ROUTES.ADMIN_VENDOR_APPLICATIONS], ["Categories", ROUTES.ADMIN_CATEGORIES],
+              ["Delivery", ROUTES.ADMIN_DELIVERY], ["Promotions", ROUTES.ADMIN_PROMOTIONS],
+              ["Admin orders", ROUTES.ADMIN_ORDERS], ["Transactions", ROUTES.ADMIN_TRANSACTIONS], ["Escrow", ROUTES.ADMIN_ESCROW],
+            ] : []),
+          ].map(([label, href]) => (
+            <Button key={href} asChild variant="outline"><Link href={href}>{label}</Link></Button>
+          ))}
+        </nav>
+        <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            ["Active listings", stats.active], ["Needs review", stats.pending + stats.actionRequired],
+            ["Fulfilment", stats.fulfilment],
+            ["Pending payout", escrow ? formatZMW(escrow.totalPending) : sellerId === null ? "Unavailable" : "Loading…"],
+            ["Inventory value", formatZMW(stats.inventory)], ["Orders", stats.orders],
+            ["Payout pipeline", formatZMW(stats.pipeline)], ["Action Needed", stats.actionRequired],
+          ].map(([label, value]) => (
+            <div key={label} className="min-w-0 rounded-xl border bg-card p-3 sm:p-4">
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="break-words text-xl font-semibold tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="my-5 flex flex-wrap gap-4 text-sm">
+          {["paid", "processing", "shipped", "completed"].map(status => (
+            <span key={status} className="capitalize">{status} · {orders.filter(o => o.status === status).length}</span>
+          ))}
         </div>
 
         <Card>
@@ -529,7 +528,16 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <ListingTable products={listings} />
+            <label className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+              Listing status
+              <select className="rounded-md border bg-background p-2" value={filter} onChange={e => setFilter(e.target.value)}>
+                <option value="all">All ({listings.length})</option>
+                {Object.entries(productStatusCopy).map(([status, copy]) => (
+                  <option key={status} value={status}>{copy.label} ({listings.filter(p => p.status === status).length})</option>
+                ))}
+              </select>
+            </label>
+            <ListingTable products={listings.filter(p => filter === "all" || p.status === filter)} />
           </CardContent>
         </Card>
       </div>
@@ -552,7 +560,10 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <div className="grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">
+      {vendorStatus === "suspended" && (
+        <Button asChild className="mb-4"><Link href={ROUTES.SELLER_ORDERS}>View existing orders</Link></Button>
+      )}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)]">
         <Card>
           <CardHeader>
             <CardTitle>Apply to Become a Vendor</CardTitle>
@@ -764,7 +775,7 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
           </CardContent>
         </Card>
 
-        <div className="space-y-6">
+        <div className="order-first space-y-6 lg:order-last">
           <Card>
             <CardHeader>
               <CardTitle>Application Status</CardTitle>
