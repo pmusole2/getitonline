@@ -257,6 +257,14 @@ export function Header() {
                       </Link>
                     </DropdownMenuItem>
                   )}
+                  {canAccessSell && hasListingAccess && (
+                    <DropdownMenuItem asChild>
+                      <Link href={ROUTES.IMPORT_LISTINGS}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Import CSV
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem asChild>
                     <Link href={ROUTES.FAVORITES}>
                       <Heart className="mr-2 h-4 w-4" />

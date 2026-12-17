@@ -125,6 +125,7 @@ export const ROUTES = {
   SELLER_ORDERS: "/sell/orders",
   SELLER_RETURNS: "/sell/returns",
   SELLER_REVIEWS: "/sell/reviews",
+  IMPORT_LISTINGS: "/sell/import",
   CREATE_LISTING: "/sell/new",
   EDIT_LISTING: (id: string) => `/sell/${id}/edit`,
   CREATE_PRODUCT: "/sell/new",
