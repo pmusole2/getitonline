@@ -2637,7 +2637,7 @@ test("mobile payment binds provider override and points, rejects invalid input a
     await select("Mobile network", "mtn");
     await rig.render();
     assert.equal(approve()?.disabled, true);
-    await change("payer", "0500000000");
+    await change("payer", "0750000000");
     assert.equal(rig.groups.get("Mobile network")?.value, "zamtel");
     for (const value of ["6", "1.5"]) {
       await change("loyalty", value);

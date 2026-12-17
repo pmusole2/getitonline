@@ -10,7 +10,10 @@ test("web network guesses use accepted operators and never sanitize invalid paye
   for (const [prefix, provider] of [
     ["096", "mtn"],
     ["+26077", "airtel"],
-    ["51", "zamtel"],
+    ["76", "mtn"],
+    ["097", "airtel"],
+    ["095", "zamtel"],
+    ["75", "zamtel"],
   ] as const) {
     const phone = prefix + "0000000";
     assert.equal(detectProvider(phone), normalizeOperator(provider));
@@ -21,4 +24,9 @@ test("web network guesses use accepted operators and never sanitize invalid paye
     assert.equal(checkoutPayerPhoneValid(malformed), false);
     assert.throws(() => normalizePhone(malformed));
   }
+});
+
+test("unassigned network prefixes need a manual choice", () => {
+  for (const prefix of ["50", "51", "94"])
+    assert.equal(detectProvider(prefix + "0000000"), null);
 });

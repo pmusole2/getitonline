@@ -43,14 +43,8 @@ export function detectProvider(phone: string): MobileMoneyProvider | null {
   const formatted = formatZambianPhoneNumber(phone);
   const prefix = formatted.slice(3, 5); // Get the 2 digits after 260
 
-  // MTN prefixes: 96, 97
-  if (["96", "97"].includes(prefix)) return "mtn";
-
-  // Airtel prefixes: 95, 77
-  if (["95", "77"].includes(prefix)) return "airtel";
-
-  // Zamtel prefixes: 95 (some), 50, 51
-  if (["50", "51"].includes(prefix)) return "zamtel";
-
+  if (["96", "76"].includes(prefix)) return "mtn";
+  if (["97", "77"].includes(prefix)) return "airtel";
+  if (["95", "75"].includes(prefix)) return "zamtel";
   return null;
 }
