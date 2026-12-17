@@ -25,6 +25,8 @@ const PAGES = [
     file: "page.tsx",
     queries: [
       "orders.getOrderStats",
+      "transactions.getTransactionStats",
+      "transactions.getPlatformFinancialSummary",
       "escrow.getEscrowStats",
       "disputes.getDisputeStats",
       "products.getPendingReviewListings",
