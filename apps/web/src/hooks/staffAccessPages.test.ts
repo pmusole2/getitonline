@@ -296,7 +296,7 @@ for (const [state, override, copy] of denied) {
     assert.ok(textOf(result.tree).includes(copy), textOf(result.tree));
   });
 }
-test("ready moderator layout keeps reviewer Header and route access", () => {
+test("ready moderator layout keeps route access without header queries", () => {
   const screen = open(adminRoot + "layout.tsx", {
     user: fixture({
       _id: "users|mod",
@@ -311,7 +311,7 @@ test("ready moderator layout keeps reviewer Header and route access", () => {
       .filter((call) => call.args !== "skip")
       .map((call) => call.name)
       .sort(),
-    ["disputes.getOpenDisputes", "notifications.getUnreadCount"],
+    [],
   );
   assert.ok(textOf(result.tree).includes("Reviewer child"));
 });

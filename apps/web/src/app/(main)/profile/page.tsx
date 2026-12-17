@@ -32,8 +32,6 @@ import {
   Star,
   Package,
   ShoppingBag,
-  Settings,
-  Edit,
   Shield,
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
@@ -164,22 +162,6 @@ export default function ProfilePage() {
                     <p className="text-2xl font-bold">{stats.totalPurchases}</p>
                     <p className="text-xs text-muted-foreground">Purchases</p>
                   </div>
-                </div>
-
-                <Separator className="my-4" />
-
-                <div className="flex gap-2 w-full">
-                  <Button variant="outline" className="flex-1" asChild>
-                    <Link href={ROUTES.EDIT_PROFILE}>
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit Profile
-                    </Link>
-                  </Button>
-                  <Button variant="outline" asChild>
-                    <Link href={ROUTES.SETTINGS}>
-                      <Settings className="h-4 w-4" />
-                    </Link>
-                  </Button>
                 </div>
               </div>
             </CardContent>

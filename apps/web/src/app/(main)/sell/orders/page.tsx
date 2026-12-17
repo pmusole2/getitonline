@@ -44,7 +44,6 @@ import {
   AlertTriangle,
   ShoppingBag,
   ChevronRight,
-  MessageSquare,
   Loader2,
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
@@ -374,13 +373,6 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
                               Mark Shipped
                             </Button>
                           )}
-
-                          <Button variant="outline" size="sm" asChild>
-                            <Link href={`${ROUTES.MESSAGES}?user=${order.buyerId}`}>
-                              <MessageSquare className="mr-1 h-4 w-4" />
-                              Message
-                            </Link>
-                          </Button>
 
                           <Button variant="ghost" size="sm" asChild>
                             <Link href={ROUTES.ORDER(order._id)}>

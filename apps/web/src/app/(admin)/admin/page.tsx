@@ -12,7 +12,6 @@ import {
   Wallet,
   TrendingUp,
   TrendingDown,
-  ArrowRight,
   ClipboardCheck,
 } from "lucide-react";
 import { useQuery } from "convex/react";
@@ -110,7 +109,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       icon: ShoppingCart,
       change: "+12%",
       trend: "up" as const,
-      href: ROUTES.ADMIN_ORDERS,
     },
     {
       title: "Processing",
@@ -118,7 +116,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       icon: Package,
       change: "Active",
       trend: "up" as const,
-      href: ROUTES.ADMIN_ORDERS,
     },
     {
       title: "Open Disputes",
@@ -132,7 +129,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
         disputeStats?.open && disputeStats.open > 0
           ? ("down" as const)
           : ("up" as const),
-      href: ROUTES.ADMIN_DISPUTES,
     },
     {
       title: "Pending Listings",
@@ -154,7 +150,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       icon: Wallet,
       change: `${escrowStats?.heldCount ?? 0} held`,
       trend: "up" as const,
-      href: ROUTES.ADMIN_ESCROW,
     },
   ];
 
@@ -183,9 +178,16 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                 </CardContent>
               </Card>
             ))
-          : stats.map((stat) => (
-              <Link key={stat.title} href={stat.href}>
-                <Card className="transition-colors hover:bg-muted/50">
+          : stats.map((stat) => {
+              const card = (
+                <Card
+                  key={stat.title}
+                  className={
+                    stat.href
+                      ? "transition-colors hover:bg-muted/50"
+                      : undefined
+                  }
+                >
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
                     <CardTitle className="text-sm font-medium text-muted-foreground">
                       {stat.title}
@@ -214,8 +216,15 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                     </div>
                   </CardContent>
                 </Card>
-              </Link>
-            ))}
+              );
+              return stat.href ? (
+                <Link key={stat.title} href={stat.href}>
+                  {card}
+                </Link>
+              ) : (
+                card
+              );
+            })}
       </div>
 
       {/* Content Grid */}
@@ -224,12 +233,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Open Disputes</CardTitle>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href={ROUTES.ADMIN_DISPUTES}>
-                View All
-                <ArrowRight className="ml-1 h-4 w-4" />
-              </Link>
-            </Button>
           </CardHeader>
           <CardContent>
             {!openDisputes ? (
@@ -257,43 +260,40 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
             ) : (
               <div className="space-y-4">
                 {openDisputes.slice(0, 5).map((dispute) => (
-                  <Link
+                  <div
                     key={dispute._id}
-                    href={`${ROUTES.ADMIN_DISPUTES}/${dispute._id}`}
-                    className="block"
+                    className="flex items-start justify-between gap-4 rounded-lg border p-3"
                   >
-                    <div className="flex items-start justify-between gap-4 rounded-lg border p-3 transition-colors hover:bg-muted/50">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{dispute.title}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {dispute.category === "not_received"
-                            ? "Item Not Received"
-                            : dispute.category === "defective"
-                              ? "Defective Item"
-                              : dispute.category === "not_as_described"
-                                ? "Not as Described"
-                                : "Other"}
-                        </p>
-                      </div>
-                      <Badge
-                        variant={
-                          dispute.status === "open"
-                            ? "destructive"
-                            : dispute.status === "moderator_review"
-                              ? "default"
-                              : "secondary"
-                        }
-                      >
-                        {dispute.status === "open"
-                          ? "Open"
-                          : dispute.status === "in_discussion"
-                            ? "In Discussion"
-                            : dispute.status === "moderator_review"
-                              ? "Under Review"
-                              : dispute.status}
-                      </Badge>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{dispute.title}</p>
+                      <p className="text-sm text-muted-foreground">
+                        {dispute.category === "not_received"
+                          ? "Item Not Received"
+                          : dispute.category === "defective"
+                            ? "Defective Item"
+                            : dispute.category === "not_as_described"
+                              ? "Not as Described"
+                              : "Other"}
+                      </p>
                     </div>
-                  </Link>
+                    <Badge
+                      variant={
+                        dispute.status === "open"
+                          ? "destructive"
+                          : dispute.status === "moderator_review"
+                            ? "default"
+                            : "secondary"
+                      }
+                    >
+                      {dispute.status === "open"
+                        ? "Open"
+                        : dispute.status === "in_discussion"
+                          ? "In Discussion"
+                          : dispute.status === "moderator_review"
+                            ? "Under Review"
+                            : dispute.status}
+                    </Badge>
+                  </div>
                 ))}
               </div>
             )}
@@ -337,36 +337,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                   </div>
                 </Link>
               </Button>
-              <Button
-                variant="outline"
-                className="h-auto justify-start py-4"
-                asChild
-              >
-                <Link href={ROUTES.ADMIN_DISPUTES}>
-                  <AlertTriangle className="mr-2 h-5 w-5" />
-                  <div className="text-left">
-                    <div className="font-medium">Dispute Queue</div>
-                    <div className="text-xs text-muted-foreground">
-                      Resolve pending disputes
-                    </div>
-                  </div>
-                </Link>
-              </Button>
-              <Button
-                variant="outline"
-                className="h-auto justify-start py-4"
-                asChild
-              >
-                <Link href={ROUTES.ADMIN_ANALYTICS}>
-                  <TrendingUp className="mr-2 h-5 w-5" />
-                  <div className="text-left">
-                    <div className="font-medium">Analytics</div>
-                    <div className="text-xs text-muted-foreground">
-                      View performance metrics
-                    </div>
-                  </div>
-                </Link>
-              </Button>
             </div>
           </CardContent>
         </Card>
@@ -376,12 +346,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Escrow Summary</CardTitle>
-          <Button variant="ghost" size="sm" asChild>
-            <Link href={ROUTES.ADMIN_ESCROW}>
-              View Details
-              <ArrowRight className="ml-1 h-4 w-4" />
-            </Link>
-          </Button>
         </CardHeader>
         <CardContent>
           {!escrowStats ? (

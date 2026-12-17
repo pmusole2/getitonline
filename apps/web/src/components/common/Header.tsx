@@ -25,14 +25,11 @@ import {
 import {
   Search,
   ShoppingCart,
-  Bell,
   Menu,
   Plus,
   Package,
   Heart,
-  MessageSquare,
   Wallet,
-  Settings,
   LogOut,
   User,
   LayoutDashboard,
@@ -67,11 +64,6 @@ export function Header() {
     ? signedInCartCount ?? 0
     : guestCartSummary.itemCount;
 
-  // Get unread notifications count
-  const unreadCount = useQuery(
-    api.notifications.getUnreadCount,
-    accountReady ? {} : "skip"
-  );
   const vendorProfile = useQuery(
     api.vendors.getMyVendorProfile,
     accountReady ? {} : "skip"
@@ -169,21 +161,6 @@ export function Header() {
                 </Button>
               )}
 
-              {/* Notifications */}
-              <Button variant="ghost" size="icon" asChild className="relative">
-                <Link href={ROUTES.NOTIFICATIONS}>
-                  <Bell className="h-5 w-5" />
-                  {unreadCount && unreadCount > 0 && (
-                    <Badge
-                      variant="destructive"
-                      className="absolute -right-1 -top-1 h-5 w-5 rounded-full p-0 text-xs"
-                    >
-                      {unreadCount > 99 ? "99+" : unreadCount}
-                    </Badge>
-                  )}
-                </Link>
-              </Button>
-
               {/* User Menu */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -253,24 +230,12 @@ export function Header() {
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
-                    <Link href={ROUTES.MESSAGES}>
-                      <MessageSquare className="mr-2 h-4 w-4" />
-                      Messages
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
                     <Link href={ROUTES.WALLET}>
                       <Wallet className="mr-2 h-4 w-4" />
                       Wallet
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem asChild>
-                    <Link href={ROUTES.SETTINGS}>
-                      <Settings className="mr-2 h-4 w-4" />
-                      Settings
-                    </Link>
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => signOut()}>
                     <LogOut className="mr-2 h-4 w-4" />
                     Sign out

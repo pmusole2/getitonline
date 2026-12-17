@@ -126,9 +126,12 @@ describe("Header protected queries", () => {
     assert.ok(textOf(result.tree).includes("3"), textOf(result.tree));
   });
 
-  it("a ready account is served all of its protected queries", () => {
+  it("a ready account queries cart and vendor profile without notifications", () => {
     const issued = issuedProtectedQueries(openHeader("ready").render());
 
-    assert.deepEqual([...issued].sort(), [...PROTECTED_QUERIES].sort());
+    assert.deepEqual([...issued].sort(), [
+      "cart.getCartCount",
+      "vendors.getMyVendorProfile",
+    ]);
   });
 });

@@ -3,6 +3,11 @@ export const APP_NAME = "Gettitonline";
 export const APP_DESCRIPTION =
   "A mobile-first online store for fashion, electronics, lifestyle products, and more";
 
+export const PRIVACY_POLICY_URL = "https://www.gettitonline.com/getitonline-privacy-policy/";
+export const TERMS_OF_SERVICE_URL = "https://www.gettitonline.com/getitonline-marketplace-seller-terms-conditions";
+export const HELP_CENTER_URL = "https://www.gettitonline.com/gettitonline-contact-us-support/";
+export const SUPPORT_EMAIL_URL = "mailto:info@gettitonline.com";
+
 // Currency
 export const CURRENCY_CODE = "ZMW";
 export const CURRENCY_SYMBOL = "K";
@@ -100,7 +105,6 @@ export const ROUTES = {
   // Auth
   SIGN_IN: "/sign-in",
   SIGN_UP: "/sign-up",
-  FORGOT_PASSWORD: "/forgot-password",
 
   // Protected - Shopping
   CART: "/cart",
@@ -113,42 +117,19 @@ export const ROUTES = {
   SELL: "/sell",
   SELLER_ORDERS: "/sell/orders",
   CREATE_LISTING: "/sell/new",
-  EDIT_LISTING: (id: string) => `/sell/${id}/edit`,
   CREATE_PRODUCT: "/sell/new",
-  EDIT_PRODUCT: (id: string) => `/sell/${id}/edit`,
-
-  // Protected - Communication
-  MESSAGES: "/messages",
-  CONVERSATION: (id: string) => `/messages/${id}`,
-
-  // Protected - Disputes
-  DISPUTES: "/disputes",
-  DISPUTE_DETAIL: (id: string) => `/disputes/${id}`,
-  CREATE_DISPUTE: (orderId: string) => `/disputes/new?orderId=${orderId}`,
 
   // Protected - Account
   WALLET: "/wallet",
   FAVORITES: "/favorites",
-  NOTIFICATIONS: "/notifications",
   PROFILE: "/profile",
-  EDIT_PROFILE: "/profile/edit",
-  SETTINGS: "/settings",
 
   // Admin
   ADMIN_DASHBOARD: "/admin",
   ADMIN_USERS: "/admin/users",
   ADMIN_VENDOR_APPLICATIONS: "/admin/vendors",
-  ADMIN_USER_DETAIL: (id: string) => `/admin/users/${id}`,
   ADMIN_PRODUCTS: "/admin/products",
   ADMIN_LISTING_REVIEW: "/admin/products/review",
-  ADMIN_ORDERS: "/admin/orders",
-  ADMIN_CATEGORIES: "/admin/categories",
   ADMIN_DELIVERY: "/admin/delivery",
   ADMIN_PROMOTIONS: "/admin/promotions",
-  ADMIN_DISPUTES: "/admin/disputes",
-  ADMIN_TRANSACTIONS: "/admin/transactions",
-  ADMIN_ESCROW: "/admin/escrow",
-  ADMIN_ANALYTICS: "/admin/analytics",
-  ADMIN_REPORTS: "/admin/reports",
-  ADMIN_SETTINGS: "/admin/settings",
 } as const;

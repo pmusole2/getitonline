@@ -39,7 +39,6 @@ import {
   Heart,
   Share2,
   ShoppingCart,
-  MessageSquare,
   Shield,
   MapPin,
   Eye,
@@ -834,15 +833,6 @@ export default function ProductDetailPage() {
                 </div>
               ) : (
                 <Skeleton className="h-12 w-full" />
-              )}
-
-              {!isOwnProduct && (
-                <Button className="mt-4 w-full gap-2" variant="outline" asChild>
-                  <Link href={`${ROUTES.MESSAGES}?product=${product._id}`}>
-                    <MessageSquare className="h-4 w-4" />
-                    Contact Store
-                  </Link>
-                </Button>
               )}
             </CardContent>
           </Card>
