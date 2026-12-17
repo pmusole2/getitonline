@@ -487,7 +487,7 @@ test('integrated recovery precedes empty cart and OFF; stale View Orders callbac
       requestId: token.requestId,
       expectedQuoteKey: canonicalQuote.quoteKey,
       phone: '0971234567',
-      operator: 'mtn',
+      operator: 'airtel',
     }),
   });
   const proof = {
