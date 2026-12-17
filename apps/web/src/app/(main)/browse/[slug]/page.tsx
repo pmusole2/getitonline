@@ -1,19 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, Suspense } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../../../../convex/_generated/api";
-import { Button } from "@/components/ui/button";
+import { Discovery } from "@/components/product/Discovery";
+import { limit } from "@/lib/discovery";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ProductGrid } from "@/components/product/ProductGrid";
-import {
-  ProductFilters,
-  ProductSortSelect,
-  FilterState,
-} from "@/components/product/ProductFilters";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -22,7 +17,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { LayoutGrid, List } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { useAuth } from "@/hooks/useAuth";
 import { useBehaviorEventSubject } from "@/hooks/useBehaviorEventSubject";
@@ -32,15 +26,6 @@ export default function CategoryPage() {
   const slug = params.slug as string;
   const auth = useAuth();
   const behaviorSubject = useBehaviorEventSubject(auth);
-
-  const [filters, setFilters] = useState<FilterState>({
-    conditions: [],
-    priceMin: 0,
-    priceMax: 100000,
-    province: "",
-    sortBy: "newest",
-  });
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   // Get category by slug
   const category = useQuery(api.categories.getCategoryBySlug, { slug });
@@ -52,12 +37,25 @@ export default function CategoryPage() {
   );
 
   // Get products in category
+  const level = category?.level ?? (category?.parentId ? "l2" : "l1");
+  const sub = useQuery(
+    api.products.getProductsBySubcategory,
+    category && level === "l2"
+      ? { subcategoryId: category._id, limit }
+      : "skip",
+  );
+  const classification = useQuery(
+    api.products.getProductsByClassification,
+    category && level === "l3"
+      ? { classificationId: category._id, limit }
+      : "skip",
+  );
   const products = useQuery(
     api.products.getProductsByCategory,
-    category?._id
+    category?._id && level === "l1"
       ? {
           categoryId: category._id,
-          limit: 24,
+          limit,
         }
       : "skip",
   );
@@ -139,76 +137,21 @@ export default function CategoryPage() {
         </div>
       )}
 
-      <div className="flex flex-col gap-6 lg:flex-row">
-        {/* Sidebar - Filters */}
-        <aside className="w-full lg:w-64 lg:shrink-0">
-          <div className="hidden lg:block">
-            <h2 className="mb-4 text-lg font-semibold">Filters</h2>
-            <ProductFilters filters={filters} onFiltersChange={setFilters} />
-          </div>
-        </aside>
-
-        {/* Main Content */}
-        <main className="flex-1">
-          {/* Header */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-            <p className="text-muted-foreground">
-              {products?.items?.length ?? 0} products found
-            </p>
-
-            <div className="flex items-center gap-2">
-              {/* Mobile Filters */}
-              <div className="lg:hidden">
-                <ProductFilters
-                  filters={filters}
-                  onFiltersChange={setFilters}
-                />
-              </div>
-
-              {/* Sort */}
-              <ProductSortSelect
-                value={filters.sortBy}
-                onChange={(value) => setFilters({ ...filters, sortBy: value })}
-              />
-
-              {/* View Mode Toggle */}
-              <div className="hidden items-center rounded-lg border p-1 sm:flex">
-                <Button
-                  variant={viewMode === "grid" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setViewMode("grid")}
-                >
-                  <LayoutGrid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setViewMode("list")}
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Products Grid */}
-          <ProductGrid
-            products={products?.items}
-            isLoading={category === undefined}
-            columns={viewMode === "grid" ? 3 : 2}
-            emptyMessage={`No products found in ${category?.name || "this category"}`}
+      {category === null ? (
+        <p>Category not found.</p>
+      ) : (
+        <Suspense fallback={<Skeleton className="h-36" />}>
+          <Discovery
+            products={
+              level === "l3"
+                ? classification
+                : level === "l2"
+                  ? sub
+                  : products?.items
+            }
           />
-
-          {/* Load More */}
-          {products?.hasMore && (
-            <div className="mt-8 flex justify-center">
-              <Button variant="outline">Load More Products</Button>
-            </div>
-          )}
-        </main>
-      </div>
+        </Suspense>
+      )}
     </div>
   );
 }

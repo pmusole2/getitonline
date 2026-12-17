@@ -29,6 +29,7 @@ export interface WebAiActions {
   readonly subject: AiSubject;
   // False once the active account has changed since these actions were created. A page checks it after each await.
   isCurrent(): boolean;
+  getRecommendations: AiRequests["getRecommendations"];
   chat: AiRequests["chat"];
   visualSearch(input: { imageDataUrl: string }): Promise<VisualSearchReply>;
   moderateListing(input: { productId: string }): Promise<ModerationReply>;
@@ -184,6 +185,11 @@ export function useAiActions(): WebAiActions {
     () => ({
       subject,
       isCurrent: () => currentSubject().generation === active.generation,
+      // "dispute" is the general disclosure, including shopping activity.
+      getRecommendations: async (input) => {
+        assertSubjectCurrent(active, currentSubject());
+        return requests("dispute").getRecommendations(input);
+      },
       chat: async (input) => {
         assertSubjectCurrent(active, currentSubject());
         return requests("dispute").chat(input);

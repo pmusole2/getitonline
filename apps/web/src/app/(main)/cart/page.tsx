@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { formatZMW } from "@gettitonline/shared";
+import { Recommendations } from "@/components/ai/Recommendations";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { useGuestCart } from "@/providers/GuestCartProvider";
@@ -505,6 +506,7 @@ export default function CartPage() {
               </CardContent>
             </Card>
           ))}
+          <Recommendations items={cartItems} />
         </div>
 
         {/* Order Summary */}

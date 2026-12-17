@@ -7,21 +7,14 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProductGrid } from "@/components/product/ProductGrid";
 import { ROUTES } from "@/lib/constants";
-import { aiFailureMessage, formatZMW } from "@gettitonline/shared";
-import {
-  assertVisualSearchFile,
-  encodeVisualSearchImage,
-  VisualSearchImageError,
-} from "../../../../../packages/shared/src/ai/aiSearchImage";
-import { useAiActions } from "@/hooks/useAiActions";
-import { useAiConsentGate } from "@/hooks/useAiConsentGate";
+import { ImageSearch } from "@/components/ai/ImageSearch";
+import { Recommendations } from "@/components/ai/Recommendations";
+import { formatZMW } from "@gettitonline/shared";
 import { useQuery } from "convex/react";
 import {
-  Camera,
   Car,
   ChevronRight,
   Laptop,
-  Loader2,
   Package,
   Search,
   Tag,
@@ -30,11 +23,9 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  type ChangeEvent,
   type ElementType,
   type FormEvent,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { api } from "../../../../../convex/_generated/api";
@@ -77,52 +68,11 @@ function formatPromotionDiscount(promotion: {
   return "Limited offer";
 }
 
-async function fileToSearchDataUrl(file: File): Promise<string> {
-  // Refused before decoding, so an oversized or non-image file costs no memory.
-  assertVisualSearchFile(file);
-
-  const objectUrl = URL.createObjectURL(file);
-
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("Could not read image."));
-      element.src = objectUrl;
-    });
-
-    // The shared encoder bounds both edges and lowers quality until the data URL fits the backend limit.
-    return encodeVisualSearchImage(
-      { width: image.naturalWidth, height: image.naturalHeight },
-      (size, quality) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = size.width;
-        canvas.height = size.height;
-
-        const context = canvas.getContext("2d");
-        if (!context) {
-          throw new Error("Could not prepare image search.");
-        }
-
-        context.drawImage(image, 0, 0, size.width, size.height);
-        return canvas.toDataURL("image/jpeg", quality);
-      },
-    );
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 export default function HomePage() {
   const router = useRouter();
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [imageSearchLoading, setImageSearchLoading] = useState(false);
-  const [imageSearchError, setImageSearchError] = useState<string | null>(null);
-  const ai = useAiActions();
-  const aiGate = useAiConsentGate(ai.subject);
-
   const categories = useQuery(api.categories.getParentCategories);
+  const trending = useQuery(api.products.getPopularProducts, { limit: 6 });
   const recentProducts = useQuery(api.products.getRecentProducts, { limit: 8 });
   const homeBanners = useQuery(api.promotions.listActiveBanners, {});
   const deals = useQuery(api.promotions.listActivePromotions, {
@@ -161,59 +111,8 @@ export default function HomePage() {
     }
   };
 
-  const runImageSearch = async (file: File) => {
-    setImageSearchLoading(true);
-    setImageSearchError(null);
-
-    try {
-      const imageDataUrl = await fileToSearchDataUrl(file);
-      const result = await ai.visualSearch({ imageDataUrl });
-      // A result for a previous account must not navigate the new account to its search.
-      if (!ai.isCurrent()) return;
-      const visualQuery = result.query.trim();
-
-      if (!visualQuery) {
-        setImageSearchError("Image search could not find search words in this photo. Try a text search instead.");
-        return;
-      }
-
-      router.push(`${ROUTES.SEARCH}?q=${encodeURIComponent(visualQuery)}`);
-    } catch (error: unknown) {
-      // A photo that cannot be prepared is explained as it is. A result for a previous account shows nothing.
-      const message =
-        error instanceof VisualSearchImageError
-          ? error.message
-          : aiFailureMessage(error);
-      if (message !== null && ai.isCurrent()) {
-        setImageSearchError(`${message} Try a text search instead.`);
-      }
-    } finally {
-      setImageSearchLoading(false);
-    }
-  };
-
-  const handleImageSearch = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-
-    if (!file) {
-      return;
-    }
-
-    try {
-      await aiGate.runWithConsent(
-        "image_search",
-        () => runImageSearch(file),
-        () => setImageSearchError("Image search is off until you allow AI features. Try a text search instead."),
-      );
-    } finally {
-      setImageSearchLoading(false);
-    }
-  };
-
   return (
     <main className="bg-background">
-      {aiGate.consentDialog}
       <section className="border-b bg-muted/25 py-6">
         <div className="container space-y-6">
           <form onSubmit={handleSearch} className="flex flex-col gap-3 sm:flex-row">
@@ -226,38 +125,12 @@ export default function HomePage() {
                 onChange={(event) => setSearchQuery(event.target.value)}
                 className="h-12 pl-10 pr-12 text-base"
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="absolute right-1 top-1/2 h-10 w-10 -translate-y-1/2"
-                onClick={() => imageInputRef.current?.click()}
-                disabled={imageSearchLoading}
-                aria-label="Search by image"
-              >
-                {imageSearchLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : (
-                  <Camera className="h-5 w-5" />
-                )}
-              </Button>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="sr-only"
-                onChange={(event) => void handleImageSearch(event)}
-              />
+              <ImageSearch key={searchQuery} />
             </div>
             <Button type="submit" size="lg" className="h-12 px-8">
               Search
             </Button>
           </form>
-
-          {imageSearchError ? (
-            <p className="text-sm text-destructive">{imageSearchError}</p>
-          ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground">Popular:</span>
@@ -438,14 +311,19 @@ export default function HomePage() {
         </div>
       </section>
 
+      <div className="container"><Recommendations /></div>
+      {trending && trending.length > 0 && (
+        <section className="container py-8">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-xl font-semibold">Trending Now</h2>
+            <Link href={ROUTES.SEARCH}>View All</Link>
+          </div>
+          <ProductGrid products={trending} columns={3} />
+        </section>
+      )}
       <section className="container py-8">
         <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-semibold">Recommended For You</h2>
-            <p className="text-sm text-muted-foreground">
-              Browse more products to get personalized recommendations.
-            </p>
-          </div>
+          <h2 className="text-xl font-semibold">Recently Added</h2>
           <Button variant="ghost" size="sm" asChild>
             <Link href={ROUTES.BROWSE}>
               See All
