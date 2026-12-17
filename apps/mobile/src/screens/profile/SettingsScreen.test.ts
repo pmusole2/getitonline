@@ -13,7 +13,9 @@ import {
 const src = fileURLToPath(new URL('../../', import.meta.url));
 
 test('mobile deletion requires a fresh clear response for the same session and account', async () => {
-  for (const outcome of ['blocked', 'error', 'switch', 'session', 'clear']) {
+  for (const outcome of ['blocked', 'android', 'error', 'switch', 'session', 'clear']) {
+    const blocked = outcome === 'blocked' || outcome === 'android';
+    const announcements: string[] = [];
     const calls: string[] = [];
     const clerk = {
       session: { id: 's', getToken: async () => 'fixture' },
@@ -40,6 +42,10 @@ test('mobile deletion requires a fresh clear response for the same session and a
         },
       },
       packages: {
+        'react-native': withFallback({
+          Platform: { OS: outcome === 'android' ? 'android' : 'ios' },
+          AccessibilityInfo: { announceForAccessibility: (message: string) => announcements.push(message) },
+        }),
         '@clerk/clerk-expo': {
           useClerk: () => clerk,
           useUser: () => clerk,
@@ -57,7 +63,7 @@ test('mobile deletion requires a fresh clear response for the same session and a
               if (outcome === 'error') throw Error('missing query');
               if (outcome === 'switch') clerk.user.id = 'b';
               if (outcome === 'session') clerk.session.id = 'new';
-              return { walletMoney: false, paymentInProgress: outcome === 'blocked', openOrders: false };
+              return { walletMoney: false, paymentInProgress: blocked, openOrders: false };
             }
           },
         },
@@ -69,7 +75,13 @@ test('mobile deletion requires a fresh clear response for the same session and a
     (buttons()[0].props.onPress as () => void)();
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls, outcome === 'clear' ? ['read', 'delete', 'cleanup', 'out'] : ['read']);
-    if (outcome === 'blocked') {
+    assert.deepEqual(
+      announcements,
+      outcome === 'blocked' ? ["You can't delete your account yet. A payment or withdrawal is still in progress."] : [],
+    );
+    if (blocked) {
+      const links = findNodes(render(), (n) => n.props.accessibilityRole === 'link' && !!n.props.onPress);
+      assert.ok(links.some((n) => n.props.accessibilityLabel === 'Contact support'));
       assert.match(textOf(render()), /A payment or withdrawal is still in progress/);
       assert.equal(buttons().length, 0);
     } else if (outcome === 'error') assert.match(textOf(render()), /Unable to delete/);

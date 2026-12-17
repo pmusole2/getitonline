@@ -55,6 +55,7 @@ export function DeleteAccount({ id }: { id: string }) {
     const sessionId = clerk.session?.id;
     if (!sessionId || clerk.user?.id !== id) return setError(retry);
     pending.current = true;
+    setError("");
     setBusy(true);
     setOpen(false); // Release the dialog focus trap before Clerk opens reverification.
     let result;

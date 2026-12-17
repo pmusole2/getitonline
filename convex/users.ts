@@ -712,6 +712,16 @@ async function hasPaymentInProgress(ctx: QueryCtx, id: Id<"users">) {
       return true;
     }
   }
+  // Legacy withdrawals can have only a wallet debit, with no payment operation.
+  for await (const row of ctx.db.query("walletTransactions").withIndex("by_user", (q) => q.eq("userId", id))) {
+    if (
+      row.type === "debit" &&
+      row.status === "pending" &&
+      (row.source === "withdrawal_mobile_money" || row.source === "withdrawal_bank")
+    ) {
+      return true;
+    }
+  }
   return false;
 }
 

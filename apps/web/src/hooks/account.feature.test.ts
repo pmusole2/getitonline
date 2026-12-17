@@ -216,3 +216,18 @@ test("fresh deletion checks fail closed, including after reverification", async 
     } else assert.match(textOf(tree), outcome === "switch" ? /Sign in again/ : /Unable to delete/);
   }
 });
+
+test("a blocked retry clears the previous deletion check error", async () => {
+  const { check, calls, confirm, deletion } = setup();
+  check.read = async () => {
+    throw Error("missing query");
+  };
+  await confirm()();
+  assert.match(textOf(deletion()), /Unable to delete/);
+  check.read = async () => ({ walletMoney: false, paymentInProgress: true, openOrders: false });
+  await confirm()();
+  const message = textOf(deletion());
+  assert.match(message, /A payment or withdrawal is still in progress/);
+  assert.doesNotMatch(message, /Unable to delete/);
+  assert.deepEqual(calls, []);
+});

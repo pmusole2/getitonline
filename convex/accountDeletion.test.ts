@@ -86,3 +86,19 @@ test('either party is blocked only for open orders, returns and disputes', async
     }
   }
 });
+
+for (const source of ['withdrawal_mobile_money', 'withdrawal_bank']) {
+  test(`only the owner's pending withdrawal debit blocks deletion for ${source}`, async () => {
+    const debit = { _id: 'd', userId: id, type: 'debit', source, status: 'pending' };
+    const ignored = [
+      { ...debit, _id: 'a', status: 'completed' },
+      { ...debit, _id: 'b', status: 'failed' },
+      { ...debit, _id: 'c', source: 'purchase' },
+      { ...debit, _id: 'e', type: 'credit' },
+    ];
+    assert.deepEqual(await read({ walletTransactions: ignored }), clear);
+    const tables = { walletTransactions: [...ignored, debit] };
+    assert.deepEqual(await read(tables, 'b'), clear);
+    assert.deepEqual(await read(tables), { ...clear, paymentInProgress: true });
+  });
+}

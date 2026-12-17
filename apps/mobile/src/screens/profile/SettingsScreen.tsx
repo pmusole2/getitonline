@@ -1,5 +1,15 @@
 import React from 'react';
-import { ActivityIndicator, Alert, View, StyleSheet, ScrollView, Linking, Pressable } from 'react-native';
+import {
+  AccessibilityInfo,
+  Platform,
+  ActivityIndicator,
+  Alert,
+  View,
+  StyleSheet,
+  ScrollView,
+  Linking,
+  Pressable,
+} from 'react-native';
 import { Text, useTheme, Switch, Divider, Surface, Portal, Dialog, Button } from 'react-native-paper';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -118,6 +128,9 @@ export default function SettingsScreen({ navigation }: Props) {
       }
       if (blockers.length) {
         setReasons(blockers);
+        if (Platform.OS === 'ios') {
+          AccessibilityInfo.announceForAccessibility([blockedTitle + '.', ...blockers].join(' '));
+        }
         return;
       }
       const usedAppleSignIn = clerkUser.externalAccounts.some((account) =>
@@ -562,17 +575,14 @@ export default function SettingsScreen({ navigation }: Props) {
                     {reason}
                   </Text>
                 ))}
-                <Text>
-                  Need help?{' '}
-                  <Text
-                    accessibilityRole="link"
-                    onPress={handleSupport}
-                    style={{ color: theme.colors.primary, textDecorationLine: 'underline' }}
-                  >
-                    Contact support
-                  </Text>
-                  .
-                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                  <Text>Need help? </Text>
+                  <Pressable accessibilityRole="link" accessibilityLabel="Contact support" onPress={handleSupport}>
+                    <Text style={{ color: theme.colors.primary, textDecorationLine: 'underline' }}>
+                      Contact support.
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             ) : (
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
