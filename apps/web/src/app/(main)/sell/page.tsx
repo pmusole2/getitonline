@@ -477,9 +477,14 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
             <h1 className="text-2xl font-bold">{title}</h1>
             <p className="text-muted-foreground">{subtitle}</p>
           </div>
-          <Button asChild>
-            <Link href={ROUTES.CREATE_LISTING}>Add Listing</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href={ROUTES.SELLER_ORDERS}>View Orders</Link>
+            </Button>
+            <Button asChild>
+              <Link href={ROUTES.CREATE_LISTING}>Add Listing</Link>
+            </Button>
+          </div>
         </div>
 
         <div className="mb-6 grid gap-4 md:grid-cols-5">
