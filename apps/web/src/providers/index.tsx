@@ -18,7 +18,7 @@ export function Providers({ children }: ProvidersProps) {
         <QueryProvider>
           <ThemeProvider>
             {children}
-            <Toaster position="top-right" richColors />
+            <Toaster position="top-center" richColors />
           </ThemeProvider>
         </QueryProvider>
       </GuestCartProvider>

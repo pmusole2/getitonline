@@ -95,7 +95,7 @@ export function Header({ children }: { children?: React.ReactNode }) {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="container flex h-16 items-center justify-between">
+      <div className="container flex min-h-16 items-center justify-between max-sm:py-1">
         {/* Logo */}
         <div className="flex items-center gap-6">
           <Link href={ROUTES.HOME} className="flex items-center gap-2">
@@ -141,7 +141,7 @@ export function Header({ children }: { children?: React.ReactNode }) {
         </div>
 
         {/* Right Side Actions */}
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
           {(accountReady || (!isLoading && !isSignedIn)) && children}
           <Button variant="ghost" size="icon" asChild className="relative">
             <Link href={ROUTES.CART}>

@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useQueries } from "convex/react";
+import { api } from "../../../../../convex/_generated/api";
 import { MessageCircle, X } from "lucide-react";
 import {
   ASSISTANT_INTRODUCTION,
@@ -35,6 +37,45 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
   const { runWithConsent, consentDialog } = useAiConsentGate(ai.subject);
   const [shown, setShown] = useState(false);
   const open = shown && !!context;
+  if (shown && !context) setShown(false);
+
+  // Share the detail page subscription. useQueries returns validation failures as values.
+  const productId = open ? context.productId : undefined;
+  const queries = useMemo(() => {
+    const requests: Parameters<typeof useQueries>[0] = {};
+    if (productId) requests.product = { query: api.products.getProduct, args: { productId } };
+    return requests;
+  }, [productId]);
+  const { product } = useQueries(queries);
+
+  // A full-screen panel has a same-URL entry. Back closes it, Forward restores it.
+  useEffect(() => {
+    const restore = () => setShown(window.history.state?.pinkie === true);
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || !window.matchMedia) return;
+    const small = window.matchMedia("(width < 80rem)");
+    const remember = () => {
+      if (small.matches && !window.history.state?.pinkie) {
+        window.history.pushState({ pinkie: true }, "");
+      }
+    };
+    remember();
+    small.addEventListener("change", remember);
+    return () => small.removeEventListener("change", remember);
+  }, [open]);
+
+  function close(url?: string) {
+    setShown(false);
+    if (window.history?.state?.pinkie) {
+      if (url && url !== window.location.pathname + window.location.search) router.replace(url);
+      else window.history.back();
+    } else if (url) router.push(url);
+  }
+
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -106,7 +147,12 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
         try {
           if (!ai.isCurrent() || start !== generation.current) return;
           setSending(message);
-          const result = await ai.chat({ ...context, message, conversationHistory: history(turns) });
+          const result = await ai.chat({
+            currentScreen: context.currentScreen,
+            ...(productId && product?._id === productId ? { productId } : {}),
+            message,
+            conversationHistory: history(turns),
+          });
           if (ai.isCurrent() && start === generation.current) {
             setTurns([
               ...turns,
@@ -141,7 +187,7 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
               aria-expanded={open}
               aria-label={ASSISTANT_NAME}
               className="size-9 text-primary xl:w-auto motion-reduce:transition-none"
-              onClick={() => setShown(!open)}
+              onClick={() => (open ? close() : setShown(true))}
             >
               <MessageCircle />
               <span className="hidden xl:inline">{ASSISTANT_NAME}</span>
@@ -154,7 +200,7 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
         <aside
           aria-label={ASSISTANT_NAME}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing) setShown(false);
+            if (e.key === "Escape" && !e.nativeEvent.isComposing) close();
           }}
           className="fixed inset-y-0 right-0 z-40 flex h-dvh w-full flex-col border-l bg-background text-foreground shadow-lg xl:w-96"
         >
@@ -174,7 +220,7 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
             >
               Clear chat
             </Button>
-            <Button aria-label="Close chat" size="icon" variant="ghost" onClick={() => setShown(false)}>
+            <Button aria-label="Close chat" size="icon" variant="ghost" onClick={() => close()}>
               <X />
             </Button>
           </div>
@@ -202,10 +248,7 @@ function Session({ ai, children }: { ai: WebAiActions; children: ReactNode }) {
                           key={i}
                           variant="outline"
                           className="mt-2 h-auto w-full whitespace-normal"
-                          onClick={() => {
-                            setShown(false);
-                            router.push(url);
-                          }}
+                          onClick={() => close(url)}
                         >
                           {action.label}
                         </Button>

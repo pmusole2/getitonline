@@ -175,6 +175,7 @@ test("decline, retry, double send, plain text, click-only navigation and withdra
   );
   click("Take me there");
   assert.ok(controls.calls.some((c) => c.name === "router.push" && c.args[0] === "/orders"));
+  controls.queries["products.getProduct"] = { _id: "abc123" };
   controls.pathname = "/product/abc123";
   click("Pinkie");
   click("Shipping options?");
@@ -255,4 +256,36 @@ test("Settings withdrawal during a send drops the late reply and keeps the draft
   await h.settle();
   assert.equal(dialog().open, true);
   assert.equal(calls.length, 1);
+});
+
+test("chat and recommendations reject image-only consent without the dialog gate", async (t) => {
+  const { h, src, controls } = setup(t);
+  await acceptAiConsent(browserStore, "account:a", "image_search");
+  const { useAiActions } = h.load(resolve(src, "hooks/useAiActions.ts")) as typeof import("../../hooks/useAiActions");
+  let ai!: ReturnType<typeof useAiActions>;
+  h.render(() => {
+    ai = useAiActions();
+    return null;
+  });
+  await assert.rejects(ai.chat({ message: "hello" }), { code: "consent_required" });
+  await assert.rejects(ai.getRecommendations({ limit: 3 }), { code: "consent_required" });
+  assert.equal(controls.calls.length, 0);
+});
+
+test("invalid products omit the id and checkout closes chat without losing turns", async (t) => {
+  const { h, controls, click, type, render, calls } = setup(t);
+  await acceptAiConsent(browserStore, "account:a", "dispute");
+  controls.pathname = "/product/bad";
+  controls.queries["products.getProduct"] = new Error("invalid id");
+  click("Pinkie");
+  type("hello");
+  click("Send");
+  await h.settle();
+  assert.equal(calls[0].productId, undefined);
+  controls.pathname = "/checkout";
+  render();
+  controls.pathname = "/cart";
+  assert.equal(findNodes(render(), (node) => node.name === "textarea").length, 0);
+  click("Pinkie");
+  assert.match(textOf(render()), /private/);
 });
