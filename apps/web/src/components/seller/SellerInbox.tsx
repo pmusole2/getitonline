@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
-import type { Id } from "../../../../../convex/_generated/dataModel";
+import { Photos, RequestedItems } from "@/components/orders/OrderEvidence";
+import type { Doc, Id } from "../../../../../convex/_generated/dataModel";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { canManageCatalog } from "@/lib/roles";
@@ -51,25 +52,9 @@ function SellerContent({ user, view }: View & { user: AccountUser }) {
   );
 }
 
-function Photos({ urls }: { urls?: string[] }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {urls
-        ?.filter((url) => /^https:\/\//i.test(url))
-        .map((url, i) => (
-          <a key={i} href={url} target="_blank" rel="noreferrer">
-            {/* Evidence is stored on user-specific storage hosts. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={url}
-              referrerPolicy="no-referrer"
-              className="size-24 rounded-md object-cover"
-              alt={`View photo ${i + 1}`}
-            />
-          </a>
-        ))}
-    </div>
-  );
+function ReturnContents({request}: {request: Doc<"returnRequests">}) {
+  const order = useQuery(api.orders.getOrder, {orderId:request.orderId});
+  return <RequestedItems request={request} order={order} />;
 }
 
 function Returns({ sellerId }: Seller) {
@@ -81,11 +66,12 @@ function Returns({ sellerId }: Seller) {
       <div className="min-w-0 flex-1 basis-64 space-y-2 break-words">
         <h2 className="font-semibold capitalize">{request.reason.replaceAll("_", " ")}</h2>
         <p className="text-sm text-muted-foreground">
-          {request.status === "refunded" ? "Refund recorded" : request.status.replaceAll("_", " ")} ·{" "}
+          {request.status === "refunded" ? "Check order for refund confirmation" : request.status.replaceAll("_", " ")} ·{" "}
           <Link className="underline" href={ROUTES.ORDER(request.orderId)}>
             View order
           </Link>
         </p>
+        <ReturnContents request={request} />
         <p>{request.description}</p>
         <Photos urls={request.evidenceUrls} />
       </div>
@@ -114,7 +100,7 @@ function Reviews({ sellerId }: Seller) {
             {review.reviewer?.firstName ?? "Buyer"} · {new Date(review.createdAt).toLocaleDateString()}
           </p>
           {review.title && <h3 className="font-medium">{review.title}</h3>}
-          <p>{review.comment}</p>
+          <p>{review.comment?.trim() || "No comment"}</p>
           <Photos urls={review.photoUrls} />
         </article>
       ))}

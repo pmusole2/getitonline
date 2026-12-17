@@ -280,7 +280,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
                         {/* Actions */}
                         <div className="flex flex-col gap-2">
                           <SellerOrderActions order={order} fulfilment={fulfilment} />
-                          <PackingSlip order={order} />
+                          {order.buyerId !== user._id && <PackingSlip order={order} />}
                           <Button variant="ghost" size="sm" asChild>
                             <Link href={ROUTES.ORDER(order._id)}>
                               Details
