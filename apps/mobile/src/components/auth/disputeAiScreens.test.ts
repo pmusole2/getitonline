@@ -280,7 +280,7 @@ describe('DisputeDetailScreen analysis', () => {
       groupText(tree, "Seller's Position:"),
     );
     assert.ok(textOf(tree).includes('Shown only to you'), textOf(tree));
-    assert.ok(!textOf(tree).includes('Saved for all participants'));
+    assert.ok(!textOf(tree).includes('Saved for staff reviewing this dispute.'));
   });
 
   it("a reviewer sees the buyer's claims under Buyer and the seller's under Seller, and is told it is saved", async () => {
@@ -304,7 +304,7 @@ describe('DisputeDetailScreen analysis', () => {
       !groupText(tree, "Seller's Position:").includes('never arrived'),
       'the buyer claim is not in the seller column',
     );
-    assert.ok(textOf(tree).includes('Saved for all participants'), textOf(tree));
+    assert.ok(textOf(tree).includes('Saved for staff reviewing this dispute.'), textOf(tree));
   });
 
   it('a declined consent prompt sends no analysis request', async () => {
@@ -342,15 +342,19 @@ describe('DisputeDetailScreen analysis', () => {
     assert.ok(!textOf(screen.render(detailProps).tree).includes('The parcel was late.'));
   });
 
-  it('a persisted analysis on the dispute is still shown, and no request is sent to show it', () => {
-    const screen = detailScreen({
-      record: { ...dispute, aiSummary: 'Stored summary of the dispute.', aiSuggestions: ['Offer a partial refund'] },
-      reply: buyerAnalysis,
-    });
-
-    const tree = screen.render(detailProps).tree;
-
-    assert.ok(textOf(tree).includes('Stored summary of the dispute.'), textOf(tree));
-    assert.deepEqual(callsTo(screen, analyzeAction), []);
+  it('only uninvolved staff see a stored analysis without requesting it', () => {
+    const record = {
+      ...dispute,
+      aiSummary: 'Stored summary of the dispute.',
+      aiSuggestions: ['Offer a partial refund'],
+    };
+    for (const account of [buyerAccount, { ...reviewerAccount, _id: dispute.sellerId }, reviewerAccount]) {
+      const screen = detailScreen({ account, record });
+      const text = textOf(screen.render(detailProps).tree);
+      for (const value of [record.aiSummary, ...record.aiSuggestions, 'Saved for staff reviewing this dispute.']) {
+        assert.equal(text.includes(value), account === reviewerAccount);
+      }
+      assert.deepEqual(callsTo(screen, analyzeAction), []);
+    }
   });
 });

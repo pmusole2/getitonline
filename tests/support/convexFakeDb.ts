@@ -1,10 +1,10 @@
 // In-memory stand-in for the Convex database and auth context. Handler tests run the real Convex handler bodies
 // against it, so authorization is checked by execution rather than by reading source text.
 //
-// Modelled: `get`, `patch` (shallow merge), `insert`, `delete`, and queries with `withIndex` and `filter` equality,
+// Modelled: `get`, `patch` (shallow merge), `insert`, `delete`, and queries with `withIndex` and `filter` equality or disjunction,
 // ordered by `order` and limited by `take`, then read with `first` or `collect`. An index declared in `indexes` orders
 // rows by its fields in index order; any other query orders rows by creation, as Convex does for `_creationTime`.
-// Not modelled: `or` filters, and rollback. A Convex mutation that throws rolls back all of its writes; this fake does
+// Not modelled: rollback. A Convex mutation that throws rolls back all of its writes; this fake does
 // not, so a handler under test must run every check before its first write.
 
 import { getFunctionName, type SchedulableFunctionReference } from "convex/server";
@@ -117,9 +117,21 @@ export function createDb(initial: Tables, indexes: Indexes = {}) {
         },
         // Models `q.eq(q.field(name), value)` as the handlers use it; a field reference reads the row.
         filter(
-          build: (q: { field: (name: string) => unknown; eq: (left: unknown, right: unknown) => boolean }) => unknown
+          build: (q: {
+            field: (name: string) => unknown;
+            eq: (left: unknown, right: unknown) => boolean;
+            or: (...terms: boolean[]) => boolean;
+          }) => unknown
         ) {
-          predicates.push((row) => Boolean(build({ field: (name) => row[name], eq: (left, right) => left === right })));
+          predicates.push((row) =>
+            Boolean(
+              build({
+                field: (name) => row[name],
+                eq: (left, right) => left === right,
+                or: (...terms) => terms.some(Boolean),
+              })
+            )
+          );
           return builder;
         },
         order(next: "asc" | "desc") {

@@ -36,7 +36,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'DisputeDetail'>;
 type ModeratorResolution = 'full_refund' | 'partial_refund' | 'no_refund';
 
 const PERSONAL_SCOPE = 'Shown only to you. It is not saved.';
-const SAVED_SCOPE = 'Saved for all participants of this dispute.';
+const SAVED_SCOPE = 'Saved for staff reviewing this dispute.';
 
 const categoryLabels: Record<DisputeCategory, string> = {
   not_received: 'Item Not Received',
@@ -589,9 +589,10 @@ function DisputeDetailContent({ route, navigation }: Props) {
 
   // The saved reviewer summary and suggestions, shown when no analysis has been generated on this screen. It has no
   // claims, sentiment, or risk level, so none is shown for it.
-  const storedAnalysis = dispute.aiSummary
-    ? { summary: dispute.aiSummary, suggestions: dispute.aiSuggestions ?? [] }
-    : null;
+  const storedAnalysis =
+    isModerator && !isBuyer && !isSeller && dispute.aiSummary
+      ? { summary: dispute.aiSummary, suggestions: dispute.aiSuggestions ?? [] }
+      : null;
   const hasAnalysis = aiAnalysis !== null || storedAnalysis !== null;
   const analysisScope = aiAnalysis?.viewer === 'participant' ? PERSONAL_SCOPE : SAVED_SCOPE;
 
