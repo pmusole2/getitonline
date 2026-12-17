@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ConvexError } from 'convex/values';
 
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
@@ -3014,6 +3015,28 @@ test('return refund credits the buyer before reporting refunded', async () => {
   await assert.rejects(f.review('closed'), /transition/);
   await assert.rejects(completeVia(f, 'complete'), /delivered/);
   assert.deepEqual(f.db.tables, once);
+});
+
+for (const role of ['user', 'admin', 'moderator', 'catalog_manager']) {
+  test(`return refuses partial refund by seller-side ${role} without writes`, async () => {
+    const f = await receivedReturn();
+    const actor = role === 'catalog_manager' ? 'other' : 'seller';
+    row(f.db, 'users', `users|${actor}`).role = role;
+    if (role === 'catalog_manager') {
+      row(f.db, 'platformSettings', 'platformSettings|1').companySellerUserId = f.order.sellerId;
+    }
+    const before = structuredClone(f.db.tables);
+    await assert.rejects(f.review('refunded', { type: 'refund', amount: 0.01 }, actor), ConvexError);
+    assert.deepEqual(f.db.tables, before);
+  });
+}
+
+test('seller can explicitly refund the full escrow gross', async () => {
+  const f = await receivedReturn();
+  const result = await f.review('refunded', { type: 'refund', amount: f.escrow.grossAmount });
+  assert.equal(result.accountingOutcome, 'applied');
+  assert.equal(f.order.status, 'cancelled');
+  assert.equal(row(f.db, 'wallets', 'wallets|buyer').balance, 1000);
 });
 
 test('partial return pays the remainder once and completes the order', async () => {

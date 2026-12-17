@@ -4,7 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { applyEscrowAccounting } from "./lib/escrowAccounting";
 import { requireUser } from "./lib/auth";
-import { canActAsCompanySeller, ensureAdminActor } from "./lib/platform";
+import { canActAsCompanySeller, ensureAdminActor, isReviewerRole } from "./lib/platform";
 
 async function notifyUser(
   ctx: MutationCtx,
@@ -423,8 +423,7 @@ export const reviewReturnRequest = mutation({
     }
 
     const canReview =
-      actor.role === "admin" ||
-      actor.role === "moderator" ||
+      isReviewerRole(actor.role) ||
       returnRequest.sellerId === actor._id ||
       (await canActAsCompanySeller(ctx, actor, returnRequest.sellerId));
     if (!canReview) {
@@ -467,6 +466,12 @@ export const reviewReturnRequest = mutation({
       // The writer validates partial amounts in exact cents against the funded gross.
       const amount = args.resolution?.amount;
       const full = amount === undefined || amount === escrow.grossAmount;
+      // A partial refund releases the remainder to the seller.
+      if (!full && (actor._id === order.sellerId || !isReviewerRole(actor.role))) {
+        throw new ConvexError(
+          "Invalid refund amount. Only an independent admin or moderator can issue a partial refund."
+        );
+      }
       const finalStatus = full ? "cancelled" : "completed";
       if (from === "refunded") {
         // Historical status-only refunds are not evidence of payment. Only replay
