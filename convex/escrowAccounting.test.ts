@@ -1852,6 +1852,33 @@ async function buyerDecision(
   );
 }
 
+test('dispute decisions preserve saved analysis only for uninvolved staff, including accounting review', async () => {
+  for (const subject of ['buyer', 'reviewer', 'buyer as moderator']) {
+    for (const hold of [false, true]) {
+      const f = await openFundedDispute('wallet');
+      Object.assign(f.dispute, { aiSummary: 'Staff summary', aiSuggestions: ['Staff suggestion'] });
+      if (hold) {
+        await f.db.delete('users|seller');
+      }
+      if (subject === 'buyer as moderator') {
+        row(f.db, 'users', 'users|buyer').role = 'moderator';
+      }
+      const result =
+        subject === 'buyer'
+          ? await buyerDecision(f, 'withdraw')
+          : await staffDecision(f, 'no_refund', undefined, subject === 'reviewer' ? 'reviewer' : 'buyer');
+      assert.equal(result.accountingOutcome, hold ? 'review' : 'applied');
+      if (subject === 'reviewer') {
+        assert.equal(result.aiSummary, 'Staff summary');
+        assert.deepEqual(result.aiSuggestions, ['Staff suggestion']);
+      } else {
+        assert.ok(!('aiSummary' in result) && !('aiSuggestions' in result));
+        assert.doesNotMatch(JSON.stringify(result), /Staff summary|Staff suggestion/);
+      }
+    }
+  }
+});
+
 for (const source of ['wallet', 'checkout'] as const) {
   for (const decision of [
     { type: 'full_refund', amount: 3, buyer: 105, seller: 0, fee: 0 },

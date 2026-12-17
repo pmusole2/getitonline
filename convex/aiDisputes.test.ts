@@ -713,15 +713,16 @@ for (const [subject, label] of [
   });
 }
 
-test('analyzeDispute: a reviewer objective analysis is stored and is what participants see', async () => {
+test('analyzeDispute: a reviewer objective analysis is stored for staff only', async () => {
   const db = freshDb();
   await runAction(
     createAnalyzeDisputeAction,
     { db, subject: 'clerk_moderator', behavior: reply(VALID_OBJECTIVE) },
     { disputeId: 'disputes|1', consentVersion: CONSENT },
   );
-  assert.equal((await sharedViewOf(db, 'clerk_buyer'))?.aiSummary, VALID_OBJECTIVE.summary);
-  assert.equal((await sharedViewOf(db, 'clerk_seller'))?.aiSummary, VALID_OBJECTIVE.summary);
+  assert.equal((await sharedViewOf(db, 'clerk_moderator'))?.aiSummary, VALID_OBJECTIVE.summary);
+  assert.equal((await sharedViewOf(db, 'clerk_buyer'))?.aiSummary, undefined);
+  assert.equal((await sharedViewOf(db, 'clerk_seller'))?.aiSummary, undefined);
 });
 
 test('analyzeDispute: a participant cannot overwrite the reviewer stored analysis', async () => {
@@ -738,6 +739,7 @@ test('analyzeDispute: a participant cannot overwrite the reviewer stored analysi
       { disputeId: 'disputes|1', consentVersion: CONSENT },
     );
     assert.equal((outcome.result as { ok?: boolean }).ok, true);
+    assert.ok(!outcome.bodies.join('').includes(VALID_OBJECTIVE.summary));
     assert.equal(persistCalls(outcome), 0);
   }
   assert.equal(disputeRow(db, 'disputes|1').aiSummary, VALID_OBJECTIVE.summary);

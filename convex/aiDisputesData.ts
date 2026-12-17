@@ -158,7 +158,7 @@ export const disputeForResolution = internalQuery({
 
 // The only write the dispute actions make, and only for a reviewer's objective analysis. It rechecks that the account is a
 // reviewer who can still read the dispute, and refuses second-person text and output over the caps. Participants can never
-// store anything here, so one party's personalized analysis cannot replace or become the shared analysis.
+// store anything here, so one party's personalized analysis cannot replace or become the saved staff analysis.
 export const persistAnalysis = internalMutation({
   args: {
     userId: userIdArg,

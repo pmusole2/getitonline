@@ -47,6 +47,21 @@ export async function speakerSideOf(
   return "moderator";
 }
 
+// Project an already authorized dispute for the caller. A reviewer who is a party sees the participant view.
+export async function disputeForViewer(
+  ctx: QueryCtx | MutationCtx,
+  actor: Doc<"users">,
+  dispute: Doc<"disputes">
+): Promise<Doc<"disputes">> {
+  if (isReviewerRole(actor.role) && (await speakerSideOf(ctx, actor, dispute)) === "moderator") {
+    return dispute;
+  }
+  const view = { ...dispute };
+  delete view.aiSummary;
+  delete view.aiSuggestions;
+  return view;
+}
+
 // Messages stored before speakerSide was recorded are labelled from the sender account alone: the buyer account, the
 // seller account, and any other account as a moderator note. Roles are never used, because they change over time.
 export function legacySpeakerSide(

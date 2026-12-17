@@ -1,7 +1,13 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, mutation, query } from "./_generated/server";
-import { actsAsDisputeSeller, canReadDispute, isDisputeBuyer, speakerSideOf } from "./lib/disputeAccess";
+import {
+  actsAsDisputeSeller,
+  canReadDispute,
+  disputeForViewer,
+  isDisputeBuyer,
+  speakerSideOf,
+} from "./lib/disputeAccess";
 import { ensureAdminActor, ensureReviewerActor, isReviewerRole } from "./lib/platform";
 import type { MutationCtx } from "./_generated/server";
 import { requireRole, requireUser } from "./lib/auth";
@@ -186,7 +192,7 @@ export const getDispute = query({
     const moderator = dispute.moderatorId ? await ctx.db.get(dispute.moderatorId) : null;
 
     return {
-      ...dispute,
+      ...(await disputeForViewer(ctx, actor, dispute)),
       order,
       escrow,
       buyer: buyer
@@ -264,7 +270,7 @@ export const getBuyerDisputes = query({
         const order = await ctx.db.get(dispute.orderId);
         const seller = await ctx.db.get(dispute.sellerId);
         return {
-          ...dispute,
+          ...(await disputeForViewer(ctx, actor, dispute)),
           order,
           seller: seller ? { _id: seller._id, firstName: seller.firstName, lastName: seller.lastName } : null,
         };
@@ -306,7 +312,7 @@ export const getSellerDisputes = query({
         const order = await ctx.db.get(dispute.orderId);
         const buyer = await ctx.db.get(dispute.buyerId);
         return {
-          ...dispute,
+          ...(await disputeForViewer(ctx, actor, dispute)),
           order,
           buyer: buyer ? { _id: buyer._id, firstName: buyer.firstName, lastName: buyer.lastName } : null,
         };
@@ -319,7 +325,7 @@ export const getSellerDisputes = query({
 export const getOpenDisputes = query({
   args: { moderatorId: v.id("users") },
   handler: async (ctx) => {
-    await ensureReviewerActor(ctx);
+    const actor = await ensureReviewerActor(ctx);
 
     const disputes = await ctx.db
       .query("disputes")
@@ -339,7 +345,7 @@ export const getOpenDisputes = query({
         const buyer = await ctx.db.get(dispute.buyerId);
         const seller = await ctx.db.get(dispute.sellerId);
         return {
-          ...dispute,
+          ...(await disputeForViewer(ctx, actor, dispute)),
           order,
           buyer: buyer ? { _id: buyer._id, firstName: buyer.firstName, lastName: buyer.lastName } : null,
           seller: seller ? { _id: seller._id, firstName: seller.firstName, lastName: seller.lastName } : null,
@@ -355,12 +361,13 @@ export const getModeratorDisputes = query({
   handler: async (ctx) => {
     const moderator = await ensureReviewerActor(ctx);
 
-    return await ctx.db
+    const disputes = await ctx.db
       .query("disputes")
       .withIndex("by_moderator", (q) => q.eq("moderatorId", moderator._id))
       .filter((q) => q.or(q.eq(q.field("status"), "moderator_review"), q.eq(q.field("status"), "in_discussion")))
       .order("desc")
       .collect();
+    return await Promise.all(disputes.map((dispute) => disputeForViewer(ctx, moderator, dispute)));
   },
 });
 
@@ -428,7 +435,8 @@ export const updateDisputeStatus = mutation({
       createdAt: Date.now(),
     });
 
-    return await ctx.db.get(args.disputeId);
+    const updated = await ctx.db.get(args.disputeId);
+    return updated && disputeForViewer(ctx, actor, updated);
   },
 });
 
@@ -467,7 +475,8 @@ export const assignModerator = mutation({
       createdAt: Date.now(),
     });
 
-    return await ctx.db.get(args.disputeId);
+    const updated = await ctx.db.get(args.disputeId);
+    return updated && disputeForViewer(ctx, moderator, updated);
   },
 });
 
@@ -513,7 +522,7 @@ export const resolveDispute = mutation({
       { kind: "reviewer_dispute", dispute, resolutionType: args.resolutionType }
     );
     if (result.application === "review") {
-      return { ...dispute, accountingOutcome: "review" as const };
+      return { ...(await disputeForViewer(ctx, moderator, dispute)), accountingOutcome: "review" as const };
     }
     // Proof owns first approval/time; resolution records this verified processor
     // and processing time, including a later authorized retry after a hold.
@@ -548,7 +557,8 @@ export const resolveDispute = mutation({
       createdAt: now,
     });
 
-    return { ...(await ctx.db.get(args.disputeId)), accountingOutcome: "applied" as const };
+    const updated = await ctx.db.get(args.disputeId);
+    return { ...(updated && (await disputeForViewer(ctx, moderator, updated))), accountingOutcome: "applied" as const };
   },
 });
 
@@ -601,7 +611,7 @@ export const buyerResolveDispute = mutation({
         resolutionType: args.resolutionType,
       });
       if (result.application === "review") {
-        return { ...dispute, accountingOutcome: "review" as const };
+        return { ...(await disputeForViewer(ctx, actor, dispute)), accountingOutcome: "review" as const };
       }
       now = result.escrow.updatedAt;
       await ctx.db.patch(dispute.orderId, { status: "completed", updatedAt: now });
@@ -658,7 +668,8 @@ export const buyerResolveDispute = mutation({
       createdAt: now,
     });
 
-    const fresh = await ctx.db.get(args.disputeId);
+    const updated = await ctx.db.get(args.disputeId);
+    const fresh = updated && (await disputeForViewer(ctx, actor, updated));
     return args.resolutionType === "agreed_refund" ? fresh : { ...fresh, accountingOutcome: "applied" as const };
   },
 });
@@ -694,7 +705,8 @@ export const addEvidence = mutation({
       updatedAt: Date.now(),
     });
 
-    return await ctx.db.get(args.disputeId);
+    const updated = await ctx.db.get(args.disputeId);
+    return updated && disputeForViewer(ctx, actor, updated);
   },
 });
 

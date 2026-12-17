@@ -570,6 +570,67 @@ test('addEvidence: banned participants are refused', async () => {
   assert.deepEqual(db.tables, before);
 });
 
+const saved = { aiSummary: 'Private summary', aiSuggestions: ['Private suggestion'] };
+
+function checkAnalysis(result: Args | null | undefined, visible = false) {
+  assert.ok(result);
+  if (visible) {
+    assert.equal(result.aiSummary, saved.aiSummary);
+    assert.deepEqual(result.aiSuggestions, saved.aiSuggestions);
+  } else {
+    assert.ok(!('aiSummary' in result) && !('aiSuggestions' in result));
+    assert.doesNotMatch(JSON.stringify(result), /Private summary|Private suggestion/);
+  }
+}
+
+for (const who of ['buyer', 'seller', 'catalog']) {
+  test(`saved analysis is absent from ${who} reads and writes`, async () => {
+    const db = freshDb();
+    const ctx = actingAs(db, 'clerk_' + who);
+    const disputeId = who === 'catalog' ? 'disputes|company' : 'disputes|buyer';
+    const row = disputeRow(db, disputeId);
+    assert.ok(row);
+    Object.assign(row, saved);
+    const list =
+      who === 'buyer' ? await getBuyerDisputes(ctx, {}) : await getSellerDisputes(ctx, { sellerId: row.sellerId });
+    checkAnalysis(list.find((item) => item._id === disputeId));
+    checkAnalysis(await getDispute(ctx, { disputeId }));
+    checkAnalysis(await addEvidence(ctx, { disputeId, evidence: photo }));
+    checkAnalysis(await updateDisputeStatus(ctx, { disputeId, status: 'in_discussion' }));
+    checkAnalysis(await getDispute(actingAs(db, 'clerk_admin'), { disputeId }), true);
+  });
+}
+
+for (const who of ['moderator', 'admin']) {
+  test(`saved analysis follows the ${who}'s side on each case`, async () => {
+    const db = freshDb();
+    const ctx = actingAs(db, 'clerk_' + who);
+    const moderatorId = 'users|' + who;
+    for (const [id, party] of [
+      ['buyer', { buyerId: moderatorId }],
+      ['company', { sellerId: moderatorId }],
+      ['other', {}],
+    ] as const) {
+      const disputeId = 'disputes|' + id;
+      const row = disputeRow(db, disputeId);
+      assert.ok(row);
+      Object.assign(row, saved, party);
+      checkAnalysis(await getDispute(ctx, { disputeId }), id === 'other');
+      checkAnalysis(
+        await handlerOf<Args, Args>(disputes.assignModerator)(ctx, { disputeId, moderatorId }),
+        id === 'other',
+      );
+    }
+    for (const query of [disputes.getOpenDisputes, disputes.getModeratorDisputes]) {
+      const rows = await handlerOf<Args, Args[]>(query)(ctx, { moderatorId });
+      assert.equal(rows.length, 3);
+      for (const row of rows) {
+        checkAnalysis(row, row._id === 'disputes|other');
+      }
+    }
+  });
+}
+
 // Scope -----------------------------------------------------------------------------------------------------------
 
 // Functions this batch binds. Every other export is listed as out of scope, so a new export cannot reach clients
