@@ -75,7 +75,7 @@ function Returns({ sellerId }: Seller) {
         <p>{request.description}</p>
         <Photos urls={request.evidenceUrls} />
       </div>
-      <ReturnActions key={request.status} request={request} />
+      <ReturnActions request={request} />
     </article>
   ));
 }

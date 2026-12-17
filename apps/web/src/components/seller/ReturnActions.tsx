@@ -9,7 +9,16 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 
 export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
   const review = useMutation(api.delivery.reviewReturnRequest);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<symbol | null>(null);
+  const pending = useRef(open);
+  function changeOpen(value: boolean) {
+    pending.current = value ? Symbol() : null;
+    setOpen(pending.current);
+  }
+  if (open && request.status !== "received") setOpen(null);
+  useLayoutEffect(() => {
+    if (request.status !== "received") pending.current = null;
+  }, [request.status]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -20,7 +29,7 @@ export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
       lock.current = true;
     };
   }, []);
-  const confirm = open && request.status === "received";
+  const confirm = open !== null && request.status === "received";
   const escrow = useQuery(api.escrow.getEscrowByOrder, confirm ? { orderId: request.orderId } : "skip");
   const amount = escrow?.grossAmount;
   const verified =
@@ -33,11 +42,12 @@ export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
     amount > 0;
 
   async function submit(status: "approved" | "rejected" | "received" | "refunded") {
-    if (lock.current || (status === "refunded" && !verified)) return;
+    if (lock.current) return;
+    if (status === "refunded" && (!verified || !open || pending.current !== open)) return;
     lock.current = true;
     setBusy(true);
     setMessage("");
-    setOpen(false);
+    changeOpen(false);
     let final = false;
     try {
       const result = await review({ returnRequestId: request._id, status });
@@ -84,10 +94,10 @@ export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
       )}
       {request.status === "received" && (
         <>
-          <Button disabled={busy || finished} onClick={() => setOpen(true)}>
+          <Button disabled={busy || finished} onClick={() => changeOpen(true)}>
             Refund buyer
           </Button>
-          <Dialog open={confirm} onOpenChange={setOpen}>
+          <Dialog open={confirm} onOpenChange={changeOpen}>
             <DialogContent>
               <DialogTitle>Refund buyer?</DialogTitle>
               <DialogDescription>
@@ -100,7 +110,7 @@ export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
               <Button disabled={!verified || busy} onClick={() => void submit("refunded")}>
                 Confirm full refund
               </Button>
-              <Button variant="outline" onClick={() => setOpen(false)}>
+              <Button variant="outline" onClick={() => changeOpen(false)}>
                 Cancel
               </Button>
             </DialogContent>

@@ -263,6 +263,10 @@ test("full refund requires confirmation, one submission and both accounting proo
     controls.mutations["delivery.reviewReturnRequest"] = async (args) => {
       calls.push(args);
       if (outcome === "refused") throw new ConvexError("Escrow released");
+      if (status === "refunded") {
+        controls.queries["delivery.getReturnRequests"] = [{ ...received, status }];
+        render();
+      }
       return { accountingOutcome: outcome, status };
     };
     const view = render();
@@ -274,7 +278,7 @@ test("full refund requires confirmation, one submission and both accounting proo
     assert.deepEqual(calls, [{ returnRequestId: received._id, status: "refunded" }]);
     const content = textOf(render().tree);
     assert.ok(content.includes(expected), content);
-    if (outcome === "review") {
+    if (outcome === "review" || status === "refunded") {
       click(view, "Confirm full refund");
       await settle();
       assert.equal(calls.length, 1);
@@ -387,6 +391,7 @@ test("workspace selects seller escrow, inventory and orders by account", () => {
 
 test("refund requires matching escrow and closes when the request changes status", () => {
   const { render, controls } = refundSetup();
+  const stale = render();
   for (const escrow of [
     null,
     ...["buyerId", "sellerId", "orderId"].map((key) => ({ ...received, grossAmount: 125, [key]: "other" })),
@@ -403,6 +408,8 @@ test("refund requires matching escrow and closes when the request changes status
   assert.doesNotMatch(textOf(render().tree), /Confirm full refund/);
   controls.queries["delivery.getReturnRequests"] = [received];
   assert.ok(render().queryCalls.every((q) => q.name !== "escrow.getEscrowByOrder" || q.args === "skip"));
+  click(stale, "Confirm full refund");
+  assert.equal(controls.calls.filter((c) => c.name.startsWith("mutation:")).length, 0);
 });
 
 test("returns exclude moderators and suspended vendors, orders allow only approved and suspended owners", () => {
