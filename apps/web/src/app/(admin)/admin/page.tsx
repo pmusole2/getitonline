@@ -364,7 +364,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       {escrowStats && (
         <Card>
           <CardHeader>
-            <CardTitle>Platform Revenue</CardTitle>
+            <CardTitle>Escrow fees and seller payouts</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid gap-4 md:grid-cols-3">
@@ -373,7 +373,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                   {formatZMW(escrowStats.totalPlatformFees)}
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Total Platform Fees
+                  Original platform fees (before refunds)
                 </p>
               </div>
               <div className="rounded-lg border p-4 text-center">

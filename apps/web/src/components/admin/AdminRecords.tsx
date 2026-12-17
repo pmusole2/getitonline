@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
@@ -129,8 +129,18 @@ const escrow: ColumnDef<Escrow>[] = [
     accessorKey: "sellerAmount",
     cell: ({ row }) => money(row.original.sellerAmount),
   },
-  { header: "Platform fee", accessorKey: "platformFee", cell: ({ row }) => money(row.original.platformFee) },
-  { header: "Refund", accessorKey: "refundAmount", cell: ({ row }) => money(row.original.refundAmount) },
+  {
+    header: "Platform fee",
+    accessorKey: "platformFee",
+    sortUndefined: "last",
+    cell: ({ row }) => money(row.original.platformFee),
+  },
+  {
+    header: "Refund",
+    accessorKey: "refundAmount",
+    sortUndefined: "last",
+    cell: ({ row }) => money(row.original.refundAmount),
+  },
 ];
 
 const transactions: ColumnDef<Transaction>[] = [
@@ -177,11 +187,22 @@ const transactions: ColumnDef<Transaction>[] = [
     ),
   },
   { header: "Amount", accessorKey: "amount", cell: ({ row }) => money(row.original.amount) },
-  { header: "Gateway fee", accessorKey: "gatewayFee", cell: ({ row }) => money(row.original.gatewayFee) },
-  { header: "Platform fee", accessorKey: "platformFee", cell: ({ row }) => money(row.original.platformFee) },
+  {
+    header: "Gateway fee",
+    accessorKey: "gatewayFee",
+    sortUndefined: "last",
+    cell: ({ row }) => money(row.original.gatewayFee),
+  },
+  {
+    header: "Platform fee",
+    accessorKey: "platformFee",
+    sortUndefined: "last",
+    cell: ({ row }) => money(row.original.platformFee),
+  },
   {
     header: "Seller payout",
     accessorKey: "sellerPayout",
+    sortUndefined: "last",
     cell: ({ row }) => money(row.original.sellerPayout),
   },
 ];
@@ -241,7 +262,7 @@ function Records({ kind, adminId }: { kind: Kind; adminId: AccountUser["_id"] })
             rows.reduce((sum, r) => sum + (r.status === "held" || r.status === "disputed" ? r.grossAmount : 0), 0),
           ),
           Refunds: money(rows.reduce((sum, r) => sum + (r.refundAmount ?? 0), 0)),
-          "Platform fees": money(rows.reduce((sum, r) => sum + r.platformFee, 0)),
+          "Original platform fees (before refunds)": money(rows.reduce((sum, r) => sum + r.platformFee, 0)),
         })}
       />
     );
@@ -254,7 +275,9 @@ function Records({ kind, adminId }: { kind: Kind; adminId: AccountUser["_id"] })
         summary={(rows) => ({
           "Total transactions": transactionList.counts.all,
           Successful: money(rows.reduce((sum, r) => sum + (r.status === "successful" ? r.amount : 0), 0)),
-          Refunded: money(rows.reduce((sum, r) => sum + (r.status === "refunded" ? r.amount : 0), 0)),
+          "Transactions marked refunded": money(
+            rows.reduce((sum, r) => sum + (r.status === "refunded" ? r.amount : 0), 0),
+          ),
           "Recorded gateway fees": money(rows.reduce((sum, r) => sum + (r.gatewayFee ?? 0), 0)),
         })}
       />
@@ -285,7 +308,11 @@ function RecordsTable<T extends RecordItem>({
   }
   const status = selected("status", counts);
   const type = selected("type", typeCounts);
-  const q = (params.get("q") ?? "").trim().toLowerCase();
+  const urlQuery = params.get("q") ?? "";
+  // Apply keystrokes immediately while Next processes replaceState. Navigation resets the draft.
+  const [search, setSearch] = useState({ urlQuery, value: urlQuery });
+  if (search.urlQuery !== urlQuery) setSearch({ urlQuery, value: urlQuery });
+  const q = search.value.trim().toLowerCase();
   const data = useMemo(
     () =>
       items.filter(
@@ -344,8 +371,11 @@ function RecordsTable<T extends RecordItem>({
           type="search"
           aria-label={"Search " + title}
           placeholder={typeCounts ? "Reference, user, order or provider" : "Order, buyer, seller or city"}
-          defaultValue={params.get("q") ?? ""}
-          onChange={(e) => update("q", e.target.value)}
+          value={search.value}
+          onChange={(e) => {
+            setSearch({ urlQuery, value: e.target.value });
+            update("q", e.target.value);
+          }}
         />
         {filter("status", counts)}
         {typeCounts && filter("type", typeCounts)}

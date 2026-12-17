@@ -13,10 +13,12 @@ import { listEscrowsForAdmin } from "../../../../../convex/escrow";
 import { createCtx, createDb } from "../../../../../tests/support/convexFakeDb";
 import { invokeFakeFunction } from "../../../../../tests/support/convexFakeActionCtx";
 import { createControls, createHarness } from "../../../../../tests/support/componentHarness";
+import { createFakeConvexClient, mountUnderConvex } from "../../../../../tests/support/realReactRender";
 import { formatZMW } from "../../../../../packages/shared/src/utils/currency";
 
 const src = fileURLToPath(new URL("../../", import.meta.url));
-function render(kind: string, queries: Record<string, unknown>, search = "", role = "admin") {
+function setup(kind: string, queries: Record<string, unknown>, search = "", role = "admin") {
+  const params = new URLSearchParams(search);
   const calls: string[] = [];
   const harness = createHarness({
     controls: createControls(),
@@ -36,7 +38,7 @@ function render(kind: string, queries: Record<string, unknown>, search = "", rol
       "@tanstack/react-table": table,
       "@gettitonline/shared": { formatZMW },
       "next/link": { __esModule: true, default: "a" },
-      "next/navigation": { useSearchParams: () => new URLSearchParams(search) },
+      "next/navigation": { useSearchParams: () => params },
       "convex/react": {
         useQuery: (fn: Parameters<typeof getFunctionName>[0], args: unknown) => {
           if (args === "skip") return;
@@ -50,6 +52,11 @@ function render(kind: string, queries: Record<string, unknown>, search = "", rol
   const path =
     kind === "summary" ? "components/admin/FinanceSummary.tsx" : "app/(admin)/admin/" + kind + "/page.tsx";
   const Page = harness.load(src + path)[kind === "summary" ? "FinanceSummary" : "default"] as ComponentType;
+  return { Page, calls, params };
+}
+
+function render(kind: string, queries: Record<string, unknown>, search = "", role = "admin") {
+  const { Page, calls } = setup(kind, queries, search, role);
   return { html: renderToStaticMarkup(createElement(Page)), calls };
 }
 
@@ -150,4 +157,32 @@ test("dashboard distinguishes unavailable profit from zero and displays kwacha",
   assert.match(html, />Unavailable</);
   assert.match(html, /Provider fees are unknown/);
   assert.match(html, /remain in custody/);
+});
+
+test("external search changes update the mounted admin search field", async () => {
+  const list = { items: [], counts: { all: 0, held: 0, disputed: 0 } };
+  const { Page, params } = setup("escrow", { "escrow:listEscrowsForAdmin": list }, "q=first");
+  const root = mountUnderConvex(createFakeConvexClient());
+  const doc = window.document;
+  const create = doc.createElement.bind(doc);
+  let input: HTMLInputElement | undefined;
+  doc.createElement = (tag: string) => {
+    const node = create(tag);
+    if (tag === "select") Object.assign(node, { options: [] });
+    if (tag === "input") input = node as HTMLInputElement;
+    return node;
+  };
+  try {
+    await root.render(createElement(Page));
+    assert.equal(input?.value, "first");
+    params.set("q", "Next Order");
+    await root.render(createElement(Page));
+    assert.equal(input?.value, "Next Order");
+    params.delete("q");
+    await root.render(createElement(Page));
+    assert.equal(input?.value, "");
+  } finally {
+    doc.createElement = create;
+    await root.unmount();
+  }
 });
