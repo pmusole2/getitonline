@@ -110,7 +110,10 @@ export function PendingPayment({
     return recovery;
   }
   if (!pending) {
-    return checkout.retained?.record.orderId === order._id ? recovery : null;
+    return checkout.retained?.record.orderId === order._id ||
+      checkout.completed?.orderId
+      ? recovery
+      : null;
   }
   return (
     <section className="min-w-0 space-y-4 rounded-xl border bg-card p-5 text-sm wrap-anywhere">
@@ -118,6 +121,7 @@ export function PendingPayment({
       {recovery}
       {!available && <p>Payments are temporarily unavailable.</p>}
       {available &&
+        checkout.reviewOrderId !== order._id &&
         !checkout.blocked &&
         !checkout.retained &&
         (order.operationId ? (

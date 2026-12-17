@@ -1790,36 +1790,42 @@ test("status errors retain owned identity and an explicit refresh error cannot a
   }
 });
 
-test("same-context proof must match the captured operation and complete order set", async () => {
-  const rig = hookRig();
-  rig.implementations.set(PURCHASE, (args) => {
-    assert.ok(typeof args === "object" && args !== null && "requestId" in args);
-    rig.implementations.set(STATUS, () => ({
-      ...success(String(args.requestId)),
-      orderIds: ["orders|different"],
-    }));
-    return {
-      ok: true,
-      operationId: "paymentOperations|one",
-      status: "succeeded",
-      quoteKey: canonical.quoteKey,
-      orderIds: ["orders|one"],
-      requestIdentity: "server",
-      totalAmountCents: 30,
-      walletTransactionId: "walletTransactions|one",
-    };
+for (const mismatch of [
+  { orderIds: ["orders|different"] },
+  { operationId: "paymentOperations|other" },
+]) {
+  test(`same-context proof must match ${Object.keys(mismatch)[0]}`, async () => {
+    const rig = hookRig();
+    rig.implementations.set(PURCHASE, (args) => {
+      assert.ok(
+        typeof args === "object" && args !== null && "requestId" in args,
+      );
+      rig.implementations.set(STATUS, () => ({
+        ...success(String(args.requestId)),
+        ...mismatch,
+      }));
+      return {
+        ok: true,
+        operationId: "paymentOperations|one",
+        status: "succeeded",
+        quoteKey: canonical.quoteKey,
+        orderIds: ["orders|one"],
+        requestIdentity: "server",
+        totalAmountCents: 30,
+        walletTransactionId: "walletTransactions|one",
+      };
+    });
+    try {
+      await rig.render();
+      await rig.approve();
+      await rig.submit();
+      assert.notEqual(rig.view().outcome, "success");
+      assert.equal(rig.storage.values.size, 1);
+    } finally {
+      await rig.mounted.unmount();
+    }
   });
-  try {
-    await rig.render();
-    await rig.approve();
-    await rig.submit();
-    assert.notEqual(rig.view().outcome, "success");
-    assert.equal(rig.storage.values.size, 1);
-  } finally {
-    await rig.mounted.unmount();
-  }
-});
-
+}
 test("a late old status finally cannot release a newer owner work claim", async () => {
   const rig = hookRig({}, RAW);
   const oldStatus = deferred<unknown>();
@@ -2757,6 +2763,8 @@ for (const code of [
   "not_started",
   "payments_disabled",
   "loyalty_invalid",
+  "review_needed",
+  "conflicting_reuse",
   "unrecognised",
   "network",
   "timeout",
@@ -2773,7 +2781,13 @@ for (const code of [
       await rig.render();
       await rig.approve();
       await rig.submit();
-      const denied = !["network", "timeout", "unrecognised"].includes(code);
+      const denied = ![
+        "network",
+        "timeout",
+        "unrecognised",
+        "review_needed",
+        "conflicting_reuse",
+      ].includes(code);
       assert.equal(rig.storage.values.size, denied ? 0 : 1);
       assert.equal(rig.view().canApprove, denied);
       assert.equal(rig.view().canSubmit, false);
@@ -2860,7 +2874,7 @@ const orderQuote = {
   orderIds: pendingOrder.orderIds,
 };
 
-test("granted lock covers one registered pending-order debit, then a lost reply recovers on reload", async () => {
+function pendingFixture() {
   const db = backendFixture();
   db.tables.orders.push({
     _id: "orders|one",
@@ -2873,6 +2887,130 @@ test("granted lock covers one registered pending-order debit, then a lost reply 
     createdAt: 1,
     updatedAt: 1,
   });
+  return db;
+}
+
+for (const [code, collection, message] of [
+  [
+    "evidence_review",
+    false,
+    /not charged.*earlier payment activity.*contact support.*do not pay again/i,
+  ],
+  [
+    "evidence_review",
+    true,
+    /not charged.*earlier payment activity.*contact support.*do not pay again/i,
+  ],
+  ["wallet_frozen", false, /frozen/i],
+  ["insufficient_funds", false, /balance/i],
+  ["order_not_pending", false, /no longer awaiting/i],
+] as const) {
+  test(`registered ${collection ? "collection" : "wallet"} denial ${code} releases checkout for a later cart`, async () => {
+    const db = pendingFixture();
+    const ctx = () => createCtx(db, "buyer");
+    const rig = hookRig({
+      owner: "buyer/users|buyer",
+      selectors: pendingOrder,
+      balance: 378,
+      mobileMoney: collection ? mobileMoney : undefined,
+    });
+    const quote = (args: unknown) =>
+      invokeFakeFunction(quoteModule.quoteCheckout, ctx(), args);
+    rig.convex.deliver(QUOTE, await quote(pendingOrder));
+    let posts = 0;
+    const action = checkoutCollection.createCheckoutCollectionAction({
+      env: () => ({ LENCO_API_KEY: "sk-test-key-value" }),
+      fetchImpl: async () => {
+        posts++;
+        throw new Error("offline");
+      },
+    });
+    rig.implementations.set(COLLECTION, (args) =>
+      invokeFakeFunction(
+        action,
+        createFakeActionCtx({
+          db,
+          subject: "buyer",
+          modules: { checkoutCollection, providerOperations },
+        }),
+        args,
+      ),
+    );
+    rig.implementations.set(PURCHASE, (args) =>
+      invokeFakeFunction(purchaseModule.purchaseWithWallet, ctx(), args),
+    );
+    rig.implementations.set(STATUS, (args) =>
+      invokeFakeFunction(statusModule.getStatus, ctx(), args),
+    );
+    try {
+      await rig.render();
+      await rig.approve();
+      if (code === "evidence_review") {
+        db.tables.transactions.push({
+          _id: "transactions|prior",
+          orderId: "orders|one",
+        });
+      }
+      if (code === "wallet_frozen") {
+        db.tables.wallets[0].isFrozen = true;
+      }
+      if (code === "insufficient_funds") {
+        db.tables.wallets[0].balance = 0;
+      }
+      if (code === "order_not_pending") {
+        db.tables.orders[0].status = "cancelled";
+      }
+      await rig.submit();
+      assert.equal(rig.calls[0].name, collection ? COLLECTION : PURCHASE);
+      assert.equal(posts, 0);
+      assert.equal(db.tables.paymentOperations.length, 0);
+      assert.equal(rig.storage.values.size, 0);
+      assert.match(rig.view().error ?? "", message);
+      if (code === "evidence_review") {
+        assert.equal(rig.view().canApprove, false);
+      }
+      Object.assign(db.tables.wallets[0], { balance: 378, isFrozen: false });
+      const cart = { source: "cart" as const, shippingAddress: ADDRESS };
+      const next = await quote(cart);
+      await act(async () => rig.convex.deliver(QUOTE, next));
+      await rig.render({ selectors: cart, mobileMoney: undefined });
+      await rig.approve();
+      await rig.submit();
+      assert.equal(db.tables.paymentOperations.length, 1);
+      assert.equal(rig.view().outcome, "success");
+    } finally {
+      await rig.mounted.unmount();
+    }
+  });
+}
+
+for (const newer of [false, true]) {
+  test(`late denial after unmount clears only the original raw record (replaced: ${newer})`, async () => {
+    const rig = hookRig();
+    const response = deferred<unknown>();
+    rig.implementations.set(PURCHASE, () => response.promise);
+    await rig.render();
+    await rig.approve();
+    let sent!: Promise<void>;
+    await act(async () => {
+      sent = rig.view().submit();
+    });
+    const raw = rig.storage.values.get(KEY)!;
+    assert.ok(raw);
+    await rig.mounted.unmount();
+    rig.storage.values.set("other", RAW);
+    if (newer) {
+      rig.storage.values.set(KEY, raw + " ");
+    }
+    response.reject(new ConvexError({ code: "wallet_frozen" }));
+    await sent;
+    assert.equal(rig.storage.values.get(KEY), newer ? raw + " " : undefined);
+    assert.equal(rig.storage.values.get("other"), RAW);
+  });
+}
+
+test("granted lock covers one registered pending-order debit, then a lost reply recovers on reload", async () => {
+  const db = pendingFixture();
   const options = {
     owner: "buyer/users|buyer",
     selectors: pendingOrder,
@@ -3002,9 +3140,11 @@ test("order collection blocks another tab's cart and survives an account switch 
     for (const bad of [
       { source: "cart" },
       { orderIds: ["orders|other"] },
+      { orderIds: ["orders|one", "orders|other"] },
       { quoteKey: "other" },
       { amountCents: 29 },
     ]) {
+      order.implementations.set(STATUS, () => ({ ...proof, ...bad }));
       order.implementations.set(REFRESH, () => ({ ...proof, ...bad }));
       await order.refresh();
       assert.equal(storage.values.get(KEY), raw);

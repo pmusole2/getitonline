@@ -81,6 +81,7 @@ function rig(status = "delivered", strictRoot = false) {
   let access: Props = { status: "ready", user: USER };
   let resource = ORDER._id;
   let order: Props = { ...ORDER, status };
+  const links = new Map<string, unknown>();
   const buttons = new Map<string, Props>();
   const dialogs: { open: boolean; props: Props }[] = [];
   const messages: { kind: string; message: string }[] = [];
@@ -90,6 +91,9 @@ function rig(status = "delivered", strictRoot = false) {
   const implementations = new Map<string, (args: unknown) => unknown>();
   const host = (name: string) =>
     function Host(props: Props): ReactNode {
+      if (name === "Link") {
+        links.set(text(props.children), props.href);
+      }
       if (name === "Button") {
         buttons.set(text(props.children), props);
       }
@@ -259,6 +263,7 @@ function rig(status = "delivered", strictRoot = false) {
   const render = async (
     child: ReactNode = createElement(page),
   ): Promise<void> => {
+    links.clear();
     buttons.clear();
     dialogs.length = 0;
     strings.length = 0;
@@ -284,6 +289,7 @@ function rig(status = "delivered", strictRoot = false) {
     mounted,
     convex,
     buttons,
+    links,
     dialogs,
     strings,
     statusLines,
@@ -920,16 +926,54 @@ test("only the pending buyer may approve a current order quote and stale clicks 
         paymentsEnabled: true,
       }),
     );
+    const walletWatch = () =>
+      r.convex.lifecycle
+        .filter((value) => value.endsWith(":wallet:getWallet"))
+        .at(-1);
+    await r.project({ operationId: "paymentOperations|prior" });
+    assert.equal(walletWatch(), "unsubscribe:wallet:getWallet");
+    assert.match(r.strings.join(" "), /already linked/);
+    assert.ok(!r.buttons.has(approve));
+    await r.project({ operationId: undefined });
+    assert.equal(walletWatch(), "subscribe:wallet:getWallet");
     await r.project({
       shippingAddress: { ...ORDER.shippingAddress, phone: " " },
     });
+    assert.equal(walletWatch(), "unsubscribe:wallet:getWallet");
+    assert.match(r.strings.join(" "), /incomplete saved address/);
     assert.ok(!r.buttons.has(approve));
     await r.project({
       shippingAddress: ORDER.shippingAddress,
       deliveryMethodId: "stale",
     });
     assert.ok(!r.buttons.has(approve));
-    await r.project({ deliveryMethodId: undefined });
+    await act(async () => {
+      r.convex.deliver("delivery:listDeliveryMethods", [
+        {
+          _id: "pickup",
+          type: "pickup",
+          name: "Pickup",
+          isActive: true,
+          zoneId: "here",
+        },
+      ]);
+      r.convex.deliver("delivery:calculateDeliveryQuote", [
+        { methodId: "pickup" },
+      ]);
+      r.convex.deliver("delivery:listPickupPoints", [
+        { _id: "closed", isActive: false, zoneId: "here" },
+        { _id: "far", isActive: true, zoneId: "there" },
+        { _id: "open", isActive: true, zoneId: "here" },
+      ]);
+    });
+    for (const pickupPointId of [undefined, "closed", "far", "open"]) {
+      await r.project({ deliveryMethodId: "pickup", pickupPointId });
+      assert.equal(r.buttons.has(approve), pickupPointId === "open");
+    }
+    await act(async () =>
+      r.convex.deliver("delivery:calculateDeliveryQuote", []),
+    );
+    await r.project({ deliveryMethodId: undefined, pickupPointId: undefined });
     await r.click(approve);
     const stale = r.buttons.get(pay)?.onClick;
     await r.project({ updatedAt: 2 });
@@ -964,3 +1008,57 @@ test("only the pending buyer may approve a current order quote and stale clicks 
     await r.mounted.unmount();
   }
 });
+
+for (const cancelled of [true, false]) {
+  test(
+    cancelled
+      ? "cancelled order offers dismissal without another payment"
+      : "recovered success links to the other paid order",
+    async () => {
+      const r = rig(cancelled ? "cancelled" : "pending_payment");
+      const record = {
+        version: 1,
+        requestId: "checkout_recovered",
+        kind: "checkout_collection",
+        source: "pending_orders",
+        orderId: cancelled ? ORDER._id : "other",
+        amountCents: 150,
+        quoteKey: "current",
+      };
+      let raw: string | null = JSON.stringify(record);
+      Reflect.set(window, "localStorage", {
+        getItem: () => raw,
+        removeItem: () => {
+          raw = null;
+        },
+      });
+      Object.assign(r.convex.client, {
+        query: async () => ({
+          ...record,
+          result: "found",
+          status: cancelled ? "failed" : "succeeded",
+          orderIds: [record.orderId],
+          accountingApplied: true,
+          application: "applied",
+          reviewNeeded: false,
+        }),
+      });
+      try {
+        await r.render();
+        if (cancelled) {
+          assert.ok(!r.buttons.has("Start a new attempt"));
+          await r.click("Dismiss payment result");
+          assert.equal(raw, null);
+        } else {
+          assert.match(
+            r.strings.join(" "),
+            /Payment completed for another order/,
+          );
+          assert.equal(r.links.get("View the paid order"), "/orders/other");
+        }
+      } finally {
+        await r.mounted.unmount();
+      }
+    },
+  );
+}

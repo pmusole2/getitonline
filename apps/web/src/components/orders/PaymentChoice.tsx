@@ -144,6 +144,8 @@ export function PaymentRecovery({
   paymentsAvailable: boolean;
   orderId?: string;
 }) {
+  const previousOrder = checkout.retained?.record.orderId;
+  const paidOrder = checkout.completed?.orderId;
   return (
     <>
       {checkout.retained && (
@@ -159,9 +161,16 @@ export function PaymentRecovery({
             {checkout.retained.record.orderId !== orderId && (
               <p>
                 Check the previous payment for{" "}
-                {checkout.retained.record.orderId
-                  ? "another order"
-                  : "your cart"}{" "}
+                {previousOrder ? (
+                  <Link
+                    className="underline"
+                    href={ROUTES.ORDER(encodeURIComponent(previousOrder))}
+                  >
+                    another order
+                  </Link>
+                ) : (
+                  "your cart"
+                )}{" "}
                 before starting this one.
               </p>
             )}
@@ -169,8 +178,9 @@ export function PaymentRecovery({
               <p role="status">Sending payment request…</p>
             ) : checkout.failed ? (
               <p role="status">
-                Payment failed or was cancelled. Review your order before trying
-                again.
+                {previousOrder
+                  ? "Payment failed or was cancelled. Dismiss this result to continue shopping."
+                  : "Payment failed or was cancelled. Review your order before trying again."}
               </p>
             ) : checkout.status?.result === "review" ||
               (checkout.status?.result === "found" &&
@@ -213,10 +223,14 @@ export function PaymentRecovery({
             {checkout.failed && (
               <Button
                 variant="outline"
-                disabled={checkout.busy || !paymentsAvailable}
+                disabled={
+                  checkout.busy || (!previousOrder && !paymentsAvailable)
+                }
                 onClick={() => void checkout.retry()}
               >
-                Start a new attempt
+                {previousOrder
+                  ? "Dismiss payment result"
+                  : "Start a new attempt"}
               </Button>
             )}
           </CardContent>
@@ -227,18 +241,28 @@ export function PaymentRecovery({
           {checkout.error}
         </p>
       )}
-      {checkout.outcome === "success" &&
-        checkout.completed?.orderId === orderId && (
-          <Card className="mb-6">
-            <CardContent>
-              <p>
-                Payment completed and accounting verified. Approved refunds are
-                credited to your marketplace wallet.
-              </p>
+      {checkout.outcome === "success" && (paidOrder || !orderId) && (
+        <Card className="mb-6">
+          <CardContent>
+            <p>
+              {paidOrder && paidOrder !== orderId
+                ? "Payment completed for another order and accounting verified."
+                : "Payment completed and accounting verified."}{" "}
+              Approved refunds are credited to your marketplace wallet.
+            </p>
+            {paidOrder && paidOrder !== orderId ? (
+              <Link
+                className="underline"
+                href={ROUTES.ORDER(encodeURIComponent(paidOrder))}
+              >
+                View the paid order
+              </Link>
+            ) : (
               <Link href={ROUTES.ORDERS}>View orders</Link>
-            </CardContent>
-          </Card>
-        )}
+            )}
+          </CardContent>
+        </Card>
+      )}
     </>
   );
 }

@@ -53,6 +53,44 @@ function denialReason(error: unknown): string | null {
   }
   const code: unknown = error.data?.code;
   switch (code) {
+    case "evidence_review":
+      return "This attempt was not charged. This order has earlier payment activity that needs checking. Contact support and do not pay again.";
+    case "wallet_frozen":
+      return "Your wallet is frozen. Contact support.";
+    case "wallet_inactive":
+      return "Your wallet is inactive. Contact support.";
+    case "wallet_missing":
+      return "No wallet was found for this account. Contact support.";
+    case "wallet_malformed":
+      return "Your wallet balance could not be verified. Contact support.";
+    case "order_not_owned":
+      return "This order does not belong to the signed-in account.";
+    case "promo_invalid":
+      return "The promo code is no longer valid for this purchase.";
+    case "invalid_destination":
+      return "Check the mobile money number and network.";
+    case "invalid_amount":
+    case "malformed_money":
+      return "The payment amount could not be verified. Contact support.";
+    case "empty":
+      return "There are no items to pay for.";
+    case "invalid_variant":
+    case "invalid_addon":
+      return "A selected option is unavailable. Review the items.";
+    case "invalid_delivery":
+    case "invalid_pickup":
+      return "Check your delivery method and pickup point.";
+    case "insufficient_stock":
+    case "unavailable":
+      return "An item is no longer available in the requested quantity.";
+    case "malformed_catalog":
+      return "The listing details could not be verified. Contact support.";
+    case "self_purchase":
+      return "You cannot buy your own listing.";
+    case "invalid_request":
+      return "The payment details are invalid. Check the order and shipping address.";
+    case "quote_mismatch":
+      return "The quote changed. Review the current total.";
     case "order_overlap":
       return "Another payment covers this order. Check your orders before paying again (order_overlap).";
     case "not_started":
@@ -96,6 +134,7 @@ interface View {
   retained: Retained | null;
   error: string | null;
   completed?: CheckoutRecord;
+  reviewOrderId?: string;
   outcome: "idle" | "held" | "success" | "mismatch";
   status: CheckoutStatus | undefined;
 }
@@ -244,6 +283,7 @@ export function useWalletCheckout(
   const payer = mobile?.phone.trim();
   const eligible = Boolean(
     owner &&
+    (!orderId || orderId !== view.reviewOrderId) &&
     selectors &&
     options.mergeReady &&
     quote &&
@@ -387,7 +427,7 @@ export function useWalletCheckout(
       target: Session,
       work: object,
       retained: Retained,
-      proof: false | typeof isCheckoutSuccess,
+      proof: typeof isCheckoutSuccess,
     ): Promise<RetirementOutcome> => {
       if (!key || !owns(target, work, retained)) {
         return "unresolved";
@@ -422,20 +462,15 @@ export function useWalletCheckout(
             return outcome;
           }
         }
-        if (proof) {
-          const before = await convex.query(
-            api.paymentReconciliation.getStatus,
-            {
-              requestId: retained.record.requestId,
-            },
-          );
-          if (!owned() || !proof(before, retained.record, retained.expected)) {
-            if (owned()) {
-              publish(target, { status: before });
-            }
-
-            return await compensate();
+        const before = await convex.query(api.paymentReconciliation.getStatus, {
+          requestId: retained.record.requestId,
+        });
+        if (!owned() || !proof(before, retained.record, retained.expected)) {
+          if (owned()) {
+            publish(target, { status: before });
           }
+
+          return await compensate();
         }
 
         // Re-read after proof: a newer identity must never be deleted or overwritten.
@@ -448,20 +483,15 @@ export function useWalletCheckout(
         if (!owned()) {
           return await compensate();
         }
-        if (proof) {
-          const after = await convex.query(
-            api.paymentReconciliation.getStatus,
-            {
-              requestId: retained.record.requestId,
-            },
-          );
-          if (!owned() || !proof(after, retained.record, retained.expected)) {
-            if (owned()) {
-              publish(target, { status: after });
-            }
-
-            return await compensate();
+        const after = await convex.query(api.paymentReconciliation.getStatus, {
+          requestId: retained.record.requestId,
+        });
+        if (!owned() || !proof(after, retained.record, retained.expected)) {
+          if (owned()) {
+            publish(target, { status: after });
           }
+
+          return await compensate();
         }
         const afterRaw = await storage.getItem(key);
         if (!owned() || afterRaw !== null) {
@@ -698,7 +728,7 @@ export function useWalletCheckout(
     target.work = work; // Claim synchronously before any storage/SDK boundary.
     publish(target, { busy: true, error: null });
     const { selectors: approvedSelectors, quote: approvedQuote } = facts;
-    let retained: Retained | null = null;
+
     const dispatch = async () => {
       if (
         !current(target) ||
@@ -722,7 +752,7 @@ export function useWalletCheckout(
         record.amountCents = approvedQuote.totalAmountCents;
         record.quoteKey = approvedQuote.quoteKey;
       }
-      retained = {
+      const retained: Retained = {
         record,
         raw: JSON.stringify(record),
         expected: {
@@ -775,6 +805,25 @@ export function useWalletCheckout(
         requestId: record.requestId,
         expectedQuoteKey: approvedQuote.quoteKey,
       };
+      // A definitive rejection has no accounting proof to recover. Even after
+      // navigation, remove only this exact value under its original owner key.
+      const releaseDenied = async (): Promise<boolean> => {
+        if ((await storage.getItem(key)) !== retained.raw) {
+          throw new Error("Checkout identity changed");
+        }
+        await storage.removeItem(key, retained.raw);
+        if ((await storage.getItem(key)) !== null) {
+          throw new Error("Checkout removal not confirmed");
+        }
+        if (!owns(target, work, retained)) {
+          return false;
+        }
+        target.retained = null;
+        target.approval = null;
+        setApproval(null);
+        publish(target, { retained: null, status: undefined });
+        return true;
+      };
       let result;
       try {
         result = destination
@@ -791,30 +840,29 @@ export function useWalletCheckout(
         if (!reason) {
           throw error;
         }
-        if (
-          owns(target, work, retained) &&
-          (await retire(target, work, retained, false)) === "retired"
-        ) {
-          publish(target, { outcome: "idle", error: reason });
+        if (await releaseDenied()) {
+          publish(target, {
+            outcome: "idle",
+            error: reason,
+            ...(error instanceof ConvexError &&
+            error.data?.code === "evidence_review"
+              ? { reviewOrderId: record.orderId }
+              : {}),
+          });
         }
         return;
       }
-      if (!owns(target, work, retained)) {
-        return;
-      }
-      target.approval = null;
-      setApproval(null);
       if (
         result.ok === false &&
         result.code === "quote_mismatch" &&
         result.quote?.quoteKey
       ) {
-        if (
-          (await retire(target, work, retained, false)) === "retired" &&
-          current(target) &&
-          target.work === work
-        ) {
-          if (target.facts?.token !== facts.token) {
+        if (await releaseDenied()) {
+          if (
+            !current(target) ||
+            target.work !== work ||
+            target.facts?.token !== facts.token
+          ) {
             return;
           }
           setReplacement({
@@ -830,6 +878,11 @@ export function useWalletCheckout(
         }
         return;
       }
+      if (!owns(target, work, retained)) {
+        return;
+      }
+      target.approval = null;
+      setApproval(null);
       if (result.ok !== true) {
         throw new Error("Unverified initiation");
       }
@@ -869,7 +922,7 @@ export function useWalletCheckout(
       }
       target.approval = null;
       setApproval(null);
-      if (retained && target.retained === retained) {
+      if (target.retained) {
         publish(target, {
           error:
             "Checkout is retained. Its outcome is not yet verified; refresh or contact support.",
