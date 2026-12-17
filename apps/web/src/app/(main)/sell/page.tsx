@@ -146,7 +146,9 @@ function normalizeOptionalUrl(value: string) {
 
 function ListingTable({
   products,
+  filtered,
 }: {
+  filtered: boolean;
   products: Array<{
     _id: string;
     title: string;
@@ -159,7 +161,7 @@ function ListingTable({
   if (products.length === 0) {
     return (
       <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-        No listings yet.
+        {filtered ? "No listings match this status." : "No listings yet."}
       </div>
     );
   }
@@ -537,7 +539,7 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
                 ))}
               </select>
             </label>
-            <ListingTable products={listings.filter(p => filter === "all" || p.status === filter)} />
+            <ListingTable filtered={filter !== "all"} products={listings.filter(p => filter === "all" || p.status === filter)} />
           </CardContent>
         </Card>
       </div>

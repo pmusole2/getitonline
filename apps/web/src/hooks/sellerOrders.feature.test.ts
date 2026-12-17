@@ -33,7 +33,7 @@ const order = {
   createdAt: 1,
 };
 
-function setup(page = "orders/[id]") {
+function setup(page = "orders/[id]", upload?: () => Promise<unknown>) {
   const controls = createControls();
   controls.auth = { status: "ready", user: seller };
   controls.params = { id: order._id };
@@ -49,6 +49,7 @@ function setup(page = "orders/[id]") {
     packages: { "convex/values": { ConvexError }, "@gettitonline/shared": { formatZMW } },
     aliases: { "@/": src },
     files: {
+      ...(upload ? { [src + "hooks/useStorageUpload.ts"]: { useStorageUpload: () => upload } } : {}),
       [src + "hooks/useAccountAccess.ts"]: {
         useAccountAccess: () => controls.auth,
       },
@@ -238,6 +239,7 @@ const received = {
   sellerId: seller._id,
   reason: "wrong_item",
   description: "Synthetic return",
+  requestedItems: [{productId: "product", quantity: 2}],
 };
 
 function refundSetup() {
@@ -272,6 +274,11 @@ test("full refund requires confirmation, one submission and both accounting proo
     assert.deepEqual(calls, [{ returnRequestId: received._id, status: "refunded" }]);
     const content = textOf(render().tree);
     assert.ok(content.includes(expected), content);
+    if (outcome === "review") {
+      click(view, "Confirm full refund");
+      await settle();
+      assert.equal(calls.length, 1);
+    }
     if (expected !== "Buyer refunded.") assert.doesNotMatch(content, /Buyer refunded/);
   }
 });
@@ -376,4 +383,211 @@ test("workspace selects seller escrow, inventory and orders by account", () => {
     );
     assert.deepEqual(reads.find((q) => q.name === "escrow.getSellerPendingEscrow")?.args, { sellerId });
   }
+});
+
+test("refund requires matching escrow and closes when the request changes status", () => {
+  const { render, controls } = refundSetup();
+  for (const escrow of [
+    null,
+    ...["buyerId", "sellerId", "orderId"].map((key) => ({ ...received, grossAmount: 125, [key]: "other" })),
+  ]) {
+    controls.queries["escrow.getEscrowByOrder"] = escrow;
+    const view = render();
+    assert.ok(
+      findNodes(view.tree, (n) => textOf(n.children) === "Confirm full refund" && n.props.disabled === true).length,
+    );
+    click(view, "Confirm full refund");
+    assert.equal(controls.calls.filter((c) => c.name.startsWith("mutation:")).length, 0);
+  }
+  controls.queries["delivery.getReturnRequests"] = [{ ...received, status: "closed" }];
+  assert.doesNotMatch(textOf(render().tree), /Confirm full refund/);
+  controls.queries["delivery.getReturnRequests"] = [received];
+  assert.ok(render().queryCalls.every((q) => q.name !== "escrow.getEscrowByOrder" || q.args === "skip"));
+});
+
+test("returns exclude moderators and suspended vendors, orders allow only approved and suspended owners", () => {
+  for (const [role, status] of [
+    ["moderator", "approved"],
+    ["user", "suspended"],
+  ]) {
+    const { controls, render } = setup("sell/returns");
+    controls.auth.user = { ...seller, role };
+    controls.queries["vendors.getMyVendorProfile"] = { ownerUserId: seller._id, status };
+    assert.match(textOf(render().tree), /Approved seller access required/);
+    assert.ok(render().queryCalls.every((q) => q.name !== "delivery.getReturnRequests"));
+  }
+  const { controls, render } = setup("sell/orders");
+  for (const status of ["pending", "changes_requested", "approved", "suspended"]) {
+    controls.queries["vendors.getMyVendorProfile"] = { ownerUserId: seller._id, status };
+    assert.equal(
+      render().queryCalls.some((q) => q.name === "orders.getSellerOrders" && q.args !== "skip"),
+      ["approved", "suspended"].includes(status),
+    );
+  }
+});
+
+test("listing filter is reset on account change", () => {
+  const { controls, render } = setup("sell");
+  controls.queries["products.getMyListings"] = [];
+  function select() {
+    return findNodes(render().tree, (n) => n.name === "select")[0].props;
+  }
+  for (const id of ["one", "two"]) {
+    controls.auth.user = { ...seller, _id: id, clerkId: id };
+    controls.queries["vendors.getMyVendorProfile"] = { ownerUserId: id, status: "approved", address: {} };
+    assert.equal(select().value, "all");
+    (select().onChange as (e: unknown) => void)({ target: { value: "active" } });
+    assert.equal(select().value, "active");
+    assert.doesNotMatch(textOf(render().tree), /No listings yet/);
+  }
+});
+
+test("packing slips are limited to active fulfilment and never shown to buyers", () => {
+  const { controls, render } = setup();
+  for (const status of [
+    "pending_payment",
+    "paid",
+    "processing",
+    "shipped",
+    "delivered",
+    "completed",
+    "cancelled",
+    "disputed",
+  ]) {
+    controls.queries["orders.getOrder"] = { ...order, status };
+    controls.auth.user = seller;
+    assert.equal(textOf(render().tree).includes("Packing slip"), ["paid", "processing", "shipped"].includes(status));
+    controls.auth.user = { ...seller, _id: order.buyerId };
+    assert.doesNotMatch(textOf(render().tree), /Packing slip|Mark Shipped|Start Processing/);
+  }
+});
+
+function buyerPage(upload?: () => Promise<unknown>) {
+  const page = setup("orders/[id]", upload);
+  const { controls } = page;
+  controls.auth.user = { ...seller, _id: order.buyerId };
+  Object.assign(controls.queries, {
+    "orders.getOrder": {
+      ...order,
+      status: "completed",
+      updatedAt: Date.now(),
+      items: [{ productId: "product", title: "Shirt", quantity: 2, price: 10 }],
+    },
+    "delivery.getOrderReturnRequests": [],
+    "delivery.getOrderTrackingEvents": [],
+    "reviews.getReviewByOrder": null,
+    "reviews.canReviewOrder": { canReview: true },
+  });
+  return page;
+}
+
+function change(view: RenderResult, name: string, target: unknown, index = 0) {
+  const node = findNodes(view.tree, (n) => n.name === name || n.props.type === name)[index];
+  assert.ok(node, name);
+  (node.props.onChange as (e: unknown) => void)({ target });
+}
+
+test("return validates before upload, sends selected quantities once and records tracking", async () => {
+  let uploads = 0;
+  const { render, controls, settle } = buyerPage(async () => {
+    uploads++;
+    return { status: "uploaded", url: "https://example.invalid/photo" };
+  });
+  click(render(), "Request return");
+  change(render(), "file", { files: [{ type: "image/jpeg" }] });
+  click(render(), "Submit return");
+  assert.equal(uploads, 0);
+  assert.match(textOf(render().tree), /Describe the reason/);
+  change(render(), "textarea", { value: "Wrong size arrived" });
+  change(render(), "number", { value: "3" });
+  click(render(), "Submit return");
+  assert.equal(uploads, 0);
+  change(render(), "number", { value: "1" });
+  const view = render();
+  click(view, "Submit return");
+  click(view, "Submit return");
+  await settle();
+  assert.equal(uploads, 1);
+  assert.deepEqual(
+    controls.calls.filter((c) => c.name.startsWith("mutation:")).map((c) => c.args[0]),
+    [
+      {
+        orderId: order._id,
+        reason: "not_as_described",
+        requestedItems: [{ productId: "product", quantity: 1 }],
+        description: "Wrong size arrived",
+        evidenceUrls: ["https://example.invalid/photo"],
+      },
+      { orderId: order._id, status: "return_requested", message: "Return requested for order ORD-123." },
+    ],
+  );
+});
+
+test("photo review stops after order or account switch, otherwise publishes once", async () => {
+  for (const next of ["order", "account", "same"]) {
+    let finish = () => {};
+    const { controls, render, settle } = buyerPage(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: "uploaded", url: "https://example.invalid/photo" });
+        }),
+    );
+    controls.queries["delivery.getOrderReturnRequests"] = [received];
+    click(render(), "Leave review");
+    change(render(), "select", { value: "4" });
+    change(render(), "file", { files: [{ type: "image/jpeg" }] });
+    const view = render();
+    click(view, "Publish review");
+    click(view, "Publish review");
+    if (next === "order") {
+      controls.params = { id: "orders|2" };
+      controls.queries["orders.getOrder"] = { ...order, _id: "orders|2", status: "completed" };
+    }
+    if (next === "account") controls.auth.user = seller;
+    render();
+    finish();
+    await settle();
+    const calls = controls.calls.filter((c) => c.name.startsWith("mutation:"));
+    assert.deepEqual(
+      calls.map((c) => c.args[0]),
+      next === "same"
+        ? [
+            {
+              orderId: order._id,
+              rating: 4,
+              comment: undefined,
+              title: undefined,
+              photoUrls: ["https://example.invalid/photo"],
+            },
+          ]
+        : [],
+    );
+  }
+});
+
+test("order activity respects eligibility, escrow proof and seller access", () => {
+  const { render, controls } = buyerPage();
+  const q = controls.queries;
+  q["reviews.canReviewOrder"] = { canReview: false };
+  q["delivery.getOrderReturnRequests"] = [received];
+  q["escrow.getEscrowByOrder"] = { ...received, status: "held", lifecycleProof: { state: { kind: "pending" } } };
+  const buyer = textOf(render().tree);
+  assert.match(buyer, /Payment needs review/);
+  assert.doesNotMatch(buyer, /Request return|Leave review|Manage returns|Add tracking event/);
+  q["delivery.getOrderReturnRequests"] = [];
+  q["orders.getOrder"] = { ...order, status: "completed", updatedAt: Date.now() - 8 * 86400000 };
+  assert.doesNotMatch(textOf(render().tree), /Request return/);
+  controls.auth.user = seller;
+  q["delivery.getOrderReturnRequests"] = [received];
+  q["orders.getOrder"] = { ...order, status: "shipped" };
+  q["reviews.getReviewByOrder"] = { rating: 4 };
+  q["disputes.getDisputeByOrder"] = { _id: "case", status: "open" };
+  const view = render();
+  assert.ok(findNodes(view.tree, (n) => n.props.href === "/sell/returns").length);
+  assert.match(textOf(view.tree), /No comment/);
+  assert.match(textOf(view.tree), /Add tracking event/);
+  controls.auth.user = { ...seller, _id: "admin", role: "admin" };
+  assert.match(textOf(render().tree), /View dispute/);
+  controls.auth.user = { ...seller, _id: "unrelated" };
+  assert.ok(render().queryCalls.every((q) => !/^(delivery|reviews|disputes|escrow)\./.test(q.name)));
 });

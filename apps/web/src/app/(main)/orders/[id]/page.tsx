@@ -4,7 +4,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
-import { PackingSlip } from "@/components/orders/PackingSlip";
+import { OrderActivity, OrderPayment } from "@/components/orders/OrderActivity";
+import { PackingSlip, canPrintSlip } from "@/components/orders/PackingSlip";
 import {
   SellerOrderActions,
   useSellerFulfilment,
@@ -507,7 +508,11 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
   }
   const canFulfil =
     owner || (staff && storefront?.companySellerUserId === order?.sellerId);
-  if (!order || (!isBuyer && !canFulfil && user.role !== "admin")) {
+  if (
+    !order ||
+    order._id !== orderId ||
+    (!isBuyer && !canFulfil && user.role !== "admin")
+  ) {
     return (
       <div className="container flex flex-col items-center justify-center py-16">
         <Package className="h-16 w-16 text-muted-foreground" />
@@ -534,7 +539,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
   const sellerAction =
     !isBuyer && canFulfil && ["paid", "processing"].includes(order.status);
   const hasActions =
-    (!isBuyer && canFulfil) ||
+    (!isBuyer && canFulfil && canPrintSlip(order)) ||
     canConfirmDelivery ||
     canComplete ||
     completeOpen ||
@@ -721,6 +726,9 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
                   </p>
                 </div>
               </div>
+              {!order.trackingNumber && order.shippingCarrier && (
+                <p>Carrier · {order.shippingCarrier}</p>
+              )}
               {order.trackingNumber && (
                 <div className="flex items-start gap-3">
                   <Truck className="h-5 w-5 text-muted-foreground shrink-0" />
@@ -754,6 +762,13 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
               )}
             </CardContent>
           </Card>
+          <OrderActivity
+            key={identity}
+            order={order}
+            buyer={isBuyer}
+            seller={!isBuyer && canFulfil}
+            admin={user.role === "admin"}
+          />
         </div>
 
         {/* Sidebar */}
@@ -910,30 +925,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
             </CardContent>
           </Card>
 
-          {isBuyer && order._id === orderId && (
-            <OrderDisputeLink orderId={order._id} status={order.status} />
-          )}
-
-          {/* Escrow Info */}
-          {isBuyer &&
-            ["paid", "processing", "shipped", "delivered"].includes(
-              order.status,
-            ) && (
-              <Card className="bg-green-50 dark:bg-green-950/20">
-                <CardContent className="flex items-start gap-3 p-4">
-                  <Shield className="h-5 w-5 shrink-0 text-green-600" />
-                  <div>
-                    <p className="font-medium text-green-800 dark:text-green-400">
-                      Payment Protected
-                    </p>
-                    <p className="text-sm text-green-700 dark:text-green-500">
-                      {formatZMW(order.totalAmount)} is held in escrow and will
-                      be released to the store once you complete the order.
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
+          <OrderPayment order={order} buyer={isBuyer} />
         </div>
       </div>
     </div>
@@ -960,32 +952,5 @@ function OrderDetailSkeleton() {
         </div>
       </div>
     </div>
-  );
-}
-
-function OrderDisputeLink({
-  orderId,
-  status,
-}: {
-  orderId: Id<"orders">;
-  status: string;
-}) {
-  const dispute = useQuery(api.disputes.getDisputeByOrder, { orderId });
-  if (
-    dispute === undefined ||
-    (!dispute && !["shipped", "delivered"].includes(status))
-  ) {
-    return null;
-  }
-  return (
-    <Button asChild variant="outline" className="w-full">
-      <Link
-        href={
-          dispute ? ROUTES.DISPUTE(dispute._id) : ROUTES.NEW_DISPUTE(orderId)
-        }
-      >
-        {dispute ? "View dispute" : "Open dispute"}
-      </Link>
-    </Button>
   );
 }

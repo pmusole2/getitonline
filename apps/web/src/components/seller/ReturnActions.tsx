@@ -94,7 +94,7 @@ export function ReturnActions({ request }: { request: Doc<"returnRequests"> }) {
                 {escrow === undefined
                   ? "Checking amount…"
                   : verified
-                    ? `Refund the full ${formatZMW(amount)} to the buyer? This cannot be undone.`
+                    ? `Refund the full order amount of ${formatZMW(amount)} to the buyer, even for a partial return? This cannot be undone.`
                     : "Cannot verify the refund amount. Contact support."}
               </DialogDescription>
               <Button disabled={!verified || busy} onClick={() => void submit("refunded")}>

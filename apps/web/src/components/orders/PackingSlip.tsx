@@ -5,7 +5,12 @@ import { formatZMW } from "@gettitonline/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
+export function canPrintSlip(order: Doc<"orders">) {
+  return ["paid", "processing", "shipped"].includes(order.status);
+}
+
 export function PackingSlip({ order }: { order: Doc<"orders"> }) {
+  if (!canPrintSlip(order)) return null;
   const address = order.shippingAddress;
   return (
     <Dialog>
