@@ -109,6 +109,7 @@ export const ROUTES = {
   // Protected - Shopping
   CART: "/cart",
   CHECKOUT: "/checkout",
+  NOTIFICATIONS: "/notifications",
   MESSAGES: "/messages",
   CONVERSATION: (id: string) => `/messages/${id}`,
   ORDERS: "/orders",

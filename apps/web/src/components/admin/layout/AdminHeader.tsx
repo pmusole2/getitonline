@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import Link from "next/link";
 import type { AccountUser } from "@/hooks/useAccountAccess";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,7 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
         >
           <Menu className="h-5 w-5" />
         </Button>
-        <div>
+        <div className="hidden sm:block">
           <h1 className="text-lg font-semibold">Admin Dashboard</h1>
           <p className="text-sm text-muted-foreground">
             Manage your marketplace
@@ -59,6 +60,7 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
           <span className="sr-only">Toggle theme</span>
         </Button>
 
+        <NotificationBell />
         {/* User Menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
