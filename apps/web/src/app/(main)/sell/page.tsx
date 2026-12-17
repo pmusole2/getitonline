@@ -488,7 +488,7 @@ function SellDashboardContent({ user }: { user: AccountUser }) {
         <nav aria-label="Seller tools" className="mb-6 flex flex-wrap gap-2">
           {[
             ["Orders", ROUTES.SELLER_ORDERS], ["Returns", ROUTES.SELLER_RETURNS],
-            ["Reviews", ROUTES.SELLER_REVIEWS], ["Payouts", ROUTES.WALLET], ["Messages", ROUTES.MESSAGES],
+            ["Reviews", ROUTES.SELLER_REVIEWS], ["Payouts", ROUTES.WALLET], ["Messages", ROUTES.MESSAGES], ["Disputes", ROUTES.DISPUTES],
             ...(user.role === "admin" ? [
               ["Review listings", ROUTES.ADMIN_LISTING_REVIEW], ["Dashboard", ROUTES.ADMIN_DASHBOARD],
               ["Users", ROUTES.ADMIN_USERS], ["Stores", ROUTES.ADMIN_VENDOR_APPLICATIONS], ["Categories", ROUTES.ADMIN_CATEGORIES],
