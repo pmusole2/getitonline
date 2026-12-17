@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { denialMessage, loadAccountState, requireRole, requireUser } from "./lib/auth";
 import { isReviewerRole, userRoleValidator } from "./lib/platform";
@@ -675,5 +675,108 @@ export const updateThemeMode = mutation({
     });
 
     return args.themeMode;
+  },
+});
+
+// Use the operation's applied settlement marker. Replaying ledger reconciliation for every
+// historical payment would read unrelated order and escrow histories during deletion.
+const successMarker = {
+  top_up_collection: "topup_credit",
+  checkout_collection: "checkout_captured",
+  withdrawal_transfer: "withdrawal_completed",
+} as const;
+
+async function hasPaymentInProgress(ctx: QueryCtx, id: Id<"users">) {
+  for (const status of ["pending", "processing"] as const) {
+    const transaction = await ctx.db
+      .query("transactions")
+      .withIndex("by_user_status", (q) => q.eq("userId", id).eq("status", status))
+      .first();
+    if (transaction) {
+      return true;
+    }
+  }
+  for await (const op of ctx.db.query("paymentOperations").withIndex("by_owner", (q) => q.eq("ownerId", id))) {
+    if (op.kind === "wallet_purchase") {
+      if (!Number.isFinite(op.accountingAppliedAt) || !op.walletTransactionId) {
+        return true;
+      }
+    } else if (
+      op.reviewNeeded ||
+      op.status === "reserved" ||
+      op.status === "attempted" ||
+      op.status === "unknown" ||
+      (op.status === "succeeded" &&
+        (op.accounting?.kind !== successMarker[op.kind] || !Number.isFinite(op.accounting.appliedAt)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function hasOpenOrders(ctx: QueryCtx, id: Id<"users">) {
+  for (const status of ["paid", "processing", "shipped", "delivered", "disputed"] as const) {
+    if (
+      (await ctx.db
+        .query("orders")
+        .withIndex("by_buyer_status", (q) => q.eq("buyerId", id).eq("status", status))
+        .first()) ||
+      (await ctx.db
+        .query("orders")
+        .withIndex("by_seller_status", (q) => q.eq("sellerId", id).eq("status", status))
+        .first())
+    ) {
+      return true;
+    }
+  }
+  for (const table of ["returnRequests", "disputes"] as const) {
+    const active =
+      table === "returnRequests"
+        ? ["requested", "approved", "in_transit", "received"]
+        : ["open", "in_discussion", "moderator_review"];
+    for (const side of ["buyer", "seller"] as const) {
+      const rows =
+        side === "buyer"
+          ? ctx.db.query(table).withIndex("by_buyer", (q) => q.eq("buyerId", id))
+          : ctx.db.query(table).withIndex("by_seller", (q) => q.eq("sellerId", id));
+      for await (const row of rows) {
+        if (active.includes(row.status)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export const accountDeletionCheck = query({
+  args: {},
+  returns: v.object({ walletMoney: v.boolean(), paymentInProgress: v.boolean(), openOrders: v.boolean() }),
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      throw new Error("Unauthenticated");
+    }
+    // A ban does not remove the right to delete. No profile means no linked marketplace records.
+    const user = await loadAccountState(ctx, identity.subject);
+    if (!user) {
+      return { walletMoney: false, paymentInProgress: false, openOrders: false };
+    }
+    if (user.deletedAt !== undefined) {
+      throw new Error(denialMessage("deleted"));
+    }
+    let walletMoney = false;
+    for await (const wallet of ctx.db.query("wallets").withIndex("by_user", (q) => q.eq("userId", user._id))) {
+      if (wallet.balance > 0 || wallet.pendingBalance > 0) {
+        walletMoney = true;
+        break;
+      }
+    }
+    return {
+      walletMoney,
+      paymentInProgress: await hasPaymentInProgress(ctx, user._id),
+      openOrders: await hasOpenOrders(ctx, user._id),
+    };
   },
 });

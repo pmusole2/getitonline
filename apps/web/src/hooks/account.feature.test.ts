@@ -15,6 +15,9 @@ function setup() {
   const controls = createControls();
   controls.convexAuth = { isAuthenticated: true, isLoading: false };
   const calls: string[] = [];
+  const check = {
+    read: async (): Promise<unknown> => ({ walletMoney: false, paymentInProgress: false, openOrders: false }),
+  };
   const clerk = {
     user: {
       id: "a",
@@ -26,7 +29,7 @@ function setup() {
         calls.push("update");
       },
     },
-    session: { id: "session" },
+    session: { id: "session", getToken: async () => "fixture" },
     signOut: async (_callback: unknown, { sessionId }: { sessionId: string }) => {
       calls.push(sessionId);
     },
@@ -46,13 +49,24 @@ function setup() {
       [resolve(src, "components/ui/input.tsx")]: withFallback({}),
     },
     packages: {
+      "convex/browser": {
+        ConvexHttpClient: class {
+          setAuth() {}
+          query = () => check.read();
+        },
+      },
       "@clerk/nextjs": {
         useClerk: () => clerk,
         useAuth: () => ({ userId: clerk.user.id, isLoaded: true }),
         useReverification: (fn: (session: string) => Promise<string>) => async (session: string) => {
           const result = await clerk.verify();
           if (result !== undefined) return result;
-          return fn(session);
+          try {
+            return await fn(session);
+          } catch (error) {
+            if (error !== "reverify") throw error;
+            return fn(session);
+          }
         },
       },
       "@clerk/nextjs/errors": { isReverificationCancelledError: (e: unknown) => e === "cancel" },
@@ -68,7 +82,7 @@ function setup() {
   const confirm = () =>
     findNodes(deletion(), (n) => textOf(n.children) === "Delete" && !!n.props.onClick)[0].props
       .onClick as () => Promise<void>;
-  return { calls, controls, clerk, harness, render, deletion, confirm };
+  return { check, calls, controls, clerk, harness, render, deletion, confirm };
 }
 
 test("delete only on confirmation, once, with cleanup after success", async (t) => {
@@ -169,4 +183,36 @@ test("theme hydration only reads matching profiles and a stale control cannot sa
     controls.calls.filter((c) => c.name.startsWith("mutation:")).map((c) => c.args[0]),
     [{ themeMode: "system" }],
   );
+});
+
+test("fresh deletion checks fail closed, including after reverification", async () => {
+  for (const outcome of ["blocked", "error", "switch", "retry", "malformed"]) {
+    const { check, clerk, calls, confirm, deletion } = setup();
+    let reads = 0;
+    check.read = async () => {
+      reads++;
+      if (outcome === "error") throw Error("missing query");
+      if (outcome === "malformed") return {};
+      if (outcome === "switch") clerk.user.id = "b";
+      return {
+        walletMoney: outcome === "blocked" || reads === 2,
+        paymentInProgress: false,
+        openOrders: false,
+      };
+    };
+    if (outcome === "retry")
+      clerk.user.delete = async () => {
+        calls.push("attempt");
+        throw "reverify";
+      };
+    await confirm()();
+    assert.deepEqual(calls, outcome === "retry" ? ["attempt"] : []);
+    assert.equal(reads, outcome === "retry" ? 2 : 1);
+    const tree = deletion();
+    if (outcome === "blocked" || outcome === "retry") {
+      assert.match(textOf(tree), /You have money in your wallet/);
+      assert.doesNotMatch(textOf(tree), /open orders/);
+      assert.equal(findNodes(tree, (n) => textOf(n.children) === "Delete" && !!n.props.onClick).length, 0);
+    } else assert.match(textOf(tree), outcome === "switch" ? /Sign in again/ : /Unable to delete/);
+  }
 });
