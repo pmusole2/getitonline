@@ -163,6 +163,10 @@ test("outsider denied by backend sees an unavailable page without private data",
     }),
     /Unauthorized/,
   );
+  controls.queries["orders.getOrder"] = new Error("Internal request detail");
+  const failed = textOf(render().tree);
+  assert.match(failed, /Unable to load this order/);
+  assert.doesNotMatch(failed, /Not Found|Internal request detail|Private Street/);
   for (const value of [new Error("Unauthorized"), order]) {
     controls.queries["orders.getOrder"] = value;
     const content = textOf(render().tree);
@@ -228,6 +232,7 @@ test("company staff process a company order and notify the buyer, admins cannot 
   };
   const content = textOf(render().tree);
   assert.match(content, /Private Street/);
+  assert.ok(findNodes(render().tree, (n) => n.props.href === "/admin/orders").length);
   assert.doesNotMatch(content, /Start Processing/);
 });
 

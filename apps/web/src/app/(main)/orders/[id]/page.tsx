@@ -496,6 +496,16 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     return <OrderDetailSkeleton />;
   }
 
+  if (result instanceof Error && result.message !== "Unauthorized") {
+    return (
+      <div role="alert" className="container space-y-4 py-16 text-center">
+        <h1 className="text-2xl font-bold">Unable to load this order</h1>
+        <p>Check your connection and account access, then try again.</p>
+        <Button onClick={() => window.location.reload()}>Try again</Button>
+      </div>
+    );
+  }
+
   const isBuyer = order?.buyerId === user._id;
   const owner = order?.sellerId === user._id;
   if (
@@ -528,6 +538,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     );
   }
 
+  const adminView = user.role === "admin" && !isBuyer && !canFulfil;
   const statusConfig = STATUS_CONFIG[order.status as OrderStatus];
   const StatusIcon = statusConfig?.icon || Package;
 
@@ -558,9 +569,19 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           <BreadcrumbSeparator />
           <BreadcrumbItem>
             <BreadcrumbLink
-              href={isBuyer ? ROUTES.ORDERS : ROUTES.SELLER_ORDERS}
+              href={
+                isBuyer
+                  ? ROUTES.ORDERS
+                  : adminView
+                    ? ROUTES.ADMIN_ORDERS
+                    : ROUTES.SELLER_ORDERS
+              }
             >
-              {isBuyer ? "My Orders" : "Seller Orders"}
+              {isBuyer
+                ? "My Orders"
+                : adminView
+                  ? "Admin Orders"
+                  : "Seller Orders"}
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
