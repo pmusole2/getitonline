@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
+import { PackingSlip } from "@/components/orders/PackingSlip";
 import {
   SellerOrderActions,
   useSellerFulfilment,
@@ -533,7 +534,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
   const sellerAction =
     !isBuyer && canFulfil && ["paid", "processing"].includes(order.status);
   const hasActions =
-    sellerAction ||
+    (!isBuyer && canFulfil) ||
     canConfirmDelivery ||
     canComplete ||
     completeOpen ||
@@ -802,6 +803,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
                   fulfilment={fulfilment}
                 />
               )}
+              {!isBuyer && canFulfil && <PackingSlip order={order} />}
               {/* Confirm Delivery */}
               {canConfirmDelivery && (
                 <Button

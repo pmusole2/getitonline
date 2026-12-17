@@ -17,6 +17,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { PackingSlip } from "@/components/orders/PackingSlip";
 import { SellerOrderActions, useSellerFulfilment } from "@/components/orders/SellerOrderActions";
 import {
   Package,
@@ -77,10 +78,10 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
   const hasCatalogAccess = canManageCatalog(user?.role);
   const [activeTab, setActiveTab] = useState<"pending" | "shipped" | "completed" | "all">("pending");
   const vendor = useQuery(api.vendors.getMyVendorProfile, hasCatalogAccess ? "skip" : {});
-  const approved = vendor?.status === "approved";
+  const canReadOrders = vendor?.ownerUserId === user._id && (vendor.status === "approved" || vendor.status === "suspended");
   const own = useQuery(
     api.orders.getSellerOrders,
-    approved && !hasCatalogAccess ? { sellerId: user._id } : "skip"
+    canReadOrders && !hasCatalogAccess ? { sellerId: user._id } : "skip"
   );
   const managed = useQuery(
     api.orders.getManagedCatalogOrders,
@@ -89,7 +90,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
   const orders = hasCatalogAccess ? managed : own;
   const fulfilment = useSellerFulfilment(user._id);
 
-  if (!hasCatalogAccess && vendor !== undefined && !approved) {
+  if (!hasCatalogAccess && vendor !== undefined && !canReadOrders) {
     return (
       <div className="container flex flex-col items-center justify-center py-16">
         <Package className="h-16 w-16 text-muted-foreground" />
@@ -279,6 +280,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
                         {/* Actions */}
                         <div className="flex flex-col gap-2">
                           <SellerOrderActions order={order} fulfilment={fulfilment} />
+                          <PackingSlip order={order} />
                           <Button variant="ghost" size="sm" asChild>
                             <Link href={ROUTES.ORDER(order._id)}>
                               Details

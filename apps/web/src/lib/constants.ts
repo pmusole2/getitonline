@@ -119,6 +119,8 @@ export const ROUTES = {
   // Protected - Selling
   SELL: "/sell",
   SELLER_ORDERS: "/sell/orders",
+  SELLER_RETURNS: "/sell/returns",
+  SELLER_REVIEWS: "/sell/reviews",
   CREATE_LISTING: "/sell/new",
   CREATE_PRODUCT: "/sell/new",
 
