@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+import { formatZMW } from "@gettitonline/shared";
 import Link from "next/link";
 import { ArrowLeft, MessagesSquare } from "lucide-react";
 import { useQuery } from "convex/react";
@@ -91,6 +93,16 @@ function ConversationList({
             aria-current={selected === row._id ? "page" : undefined}
             className="block space-y-1 border-b p-4 text-sm hover:bg-muted aria-[current=page]:bg-accent"
           >
+            {row.product?.images[0] && (
+              <Image
+                unoptimized
+                src={row.product.images[0]}
+                width={48}
+                height={48}
+                alt=""
+                className="float-left mr-3 size-12 rounded object-cover"
+              />
+            )}
             <div className="flex items-center gap-2">
               <strong className="flex-1 truncate">
                 {other
@@ -108,6 +120,7 @@ function ConversationList({
             </div>
             <p className="truncate text-xs text-muted-foreground">
               {row.isBuyer ? "Buying" : "Selling"} ·{" "}
+              {row.product && `${formatZMW(row.product.price)} · `}
               {row.product?.title ?? "Product unavailable"}
             </p>
             <div className="flex items-center gap-2">

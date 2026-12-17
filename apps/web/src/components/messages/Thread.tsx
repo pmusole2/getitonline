@@ -36,9 +36,9 @@ export function Thread({ conversationId, userId }: Participants) {
     messages?.length === 100 &&
     (thread?.lastMessageAt ?? 0) > (latest?.createdAt ?? 0);
   useEffect(() => {
-    if (viewport.current && follow.current)
+    if (viewport.current && (follow.current || latest?.senderId === userId))
       viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [latest?._id]);
+  }, [latestId, latest?.senderId, userId]);
   useEffect(() => {
     if (!unread || !latestId || truncated || typeof document === "undefined")
       return;
@@ -140,7 +140,7 @@ export function Thread({ conversationId, userId }: Participants) {
         {truncated && (
           <p role="status" className="mt-4 text-center text-sm">
             Only the first 100 messages are available. Newer messages are
-            missing.
+            missing, so this chat cannot be marked as read here.
           </p>
         )}
       </div>
