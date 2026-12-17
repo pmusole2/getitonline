@@ -114,7 +114,8 @@ const PAGES: readonly PageCase[] = [
     primary: "vendors.getMyVendorProfile",
     ready: {
       "vendors.getMyVendorProfile": null,
-      "categories.getParentCategories": [],
+      "categories.getCategoriesTree": [],
+      "platform.getStorefront": { isConfigured: true },
     },
     success: "Create a New Listing",
     absent: {

@@ -1,22 +1,22 @@
 "use client";
 
-import { ChangeEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { FunctionArgs } from "convex/server";
 import { useQuery } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
-import { Id } from "../../../../../convex/_generated/dataModel";
+import { ListingVariants } from "./ListingVariants";
+import {
+  emptyListing,
+  buildListingPayload,
+  validateListing,
+  type ListingPayload,
+  type ListingState,
+} from "./listing";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
@@ -34,70 +34,16 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import {
-  Plus,
-  Trash2,
-  ImagePlus,
-  Loader2,
-  X,
-  AlertCircle,
-} from "lucide-react";
+import { Plus, Trash2, ImagePlus, Loader2, X, AlertCircle } from "lucide-react";
 import { ROUTES, CONDITION_DISPLAY_NAMES, ZAMBIAN_PROVINCES } from "@/lib/constants";
 import {
-  MIN_PRODUCT_IMAGE_COUNT,
   MAX_PRODUCT_IMAGE_COUNT,
-  validateProductImageDimensions,
+  inspectProductImage,
   validateProductImageFiles,
 } from "@/lib/product-image-upload";
 import { toast } from "sonner";
-import {
-  storageUploadMessage,
-  useStorageUpload,
-} from "@/hooks/useStorageUpload";
+import { storageUploadMessage, useStorageUpload } from "@/hooks/useStorageUpload";
 
-interface ShippingOption {
-  name: string;
-  price: number;
-  estimatedDays: string;
-}
-
-interface Specification {
-  key: string;
-  value: string;
-}
-
-interface VariantAttribute {
-  name: string;
-  values: string[];
-}
-
-interface VariantOverride {
-  price?: string;
-  stock?: string;
-  status?: "active" | "inactive" | "out_of_stock";
-  primaryImage?: string;
-}
-
-interface VariantCombination {
-  id: string;
-  sku: string;
-  attributes: Array<{ name: string; value: string }>;
-  price: number;
-  stock: number;
-  status: "active" | "inactive" | "out_of_stock";
-  primaryImage?: string;
-}
-
-interface UploadedProductImage {
-  id: string;
-  fileName: string;
-  status: "uploading" | "uploaded" | "failed";
-  url?: string;
-  storageId?: Id<"_storage">;
-  error?: string;
-}
-
-const VARIANT_ATTRIBUTE_OPTIONS = ["Size", "Storage", "Color", "Material", "Style", "Capacity"];
 const SUGGESTED_SPEC_FIELDS = [
   "Brand",
   "Power",
@@ -113,370 +59,95 @@ const SUGGESTED_SPEC_FIELDS = [
   "Barcode",
 ];
 
-function skuToken(value: string) {
-  return value
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 12);
-}
-
-function parseVariantValues(value: string) {
-  return Array.from(
-    new Set(
-      value
-        .split(/[,\n|]/)
-        .map((item) => item.trim())
-        .filter(Boolean)
-    )
-  ).slice(0, 100);
-}
-
-function filterCategoryOptions<T extends { name: string }>(
-  options: T[] | undefined,
-  query: string
-) {
-  if (!options) return [];
-  if (!query) return options;
-
-  return options.filter((option) =>
-    option.name.toLowerCase().includes(query)
-  );
-}
-
-function buildVariantCombinations(
-  attributes: VariantAttribute[],
-  baseSku: string,
-  basePrice: number,
-  baseStock: number,
-  primaryImage?: string,
-  overrides: Record<string, VariantOverride> = {}
-): VariantCombination[] {
-  if (attributes.length === 0) return [];
-
-  const combinations = attributes.reduce<Array<Array<{ name: string; value: string }>>>(
-    (current, attribute) =>
-      current.flatMap((combination) =>
-        attribute.values.map((value) => [...combination, { name: attribute.name, value }])
-      ),
-    [[]]
-  );
-
-  return combinations.map((attributesForCombination) => {
-    const id = attributesForCombination
-      .map((attribute) => skuToken(attribute.value))
-      .join("-");
-    const override = overrides[id] ?? {};
-    const stock = override.stock ? Number(override.stock) : baseStock;
-    const status =
-      override.status ?? (stock > 0 ? "active" : "out_of_stock");
-
-    return {
-      id,
-      sku: [baseSku || "SKU", ...attributesForCombination.map((attribute) => attribute.value)]
-        .map(skuToken)
-        .filter(Boolean)
-        .join("-"),
-      attributes: attributesForCombination,
-      price: override.price ? Number(override.price) : basePrice,
-      stock: Number.isFinite(stock) ? Math.max(0, stock) : 0,
-      status,
-      primaryImage: override.primaryImage || primaryImage,
-    };
-  });
-}
-
-export function ListingForm({ heading, onSave }: {
+export function ListingForm({
+  heading,
+  initial = emptyListing,
+  onSave,
+}: {
   heading: string;
-  onSave: (payload: FunctionArgs<typeof api.products.createProduct>) => Promise<void>;
+  initial?: ListingState;
+  onSave: (payload: ListingPayload) => Promise<void>;
 }) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isUploadingImages, setIsUploadingImages] = useState(false);
-  const [formData, setFormData] = useState({
-    title: "",
-    brand: "",
-    sku: "",
-    shortDescription: "",
-    keyFeatures: "",
-    description: "",
-    price: "",
-    compareAtPrice: "",
-    categoryId: "",
-    subcategoryId: "",
-    classificationId: "",
-    condition: "new" as "new" | "like_new" | "good" | "fair",
-    quantity: "1",
-    lowStockThreshold: "",
-    availabilityStatus: "in_stock" as "in_stock" | "preorder",
-    preorderExpectedShipDate: "",
-    weightKg: "",
-    countryOfOrigin: "",
-    modelNumber: "",
-    warrantyType: "none" as "manufacturer" | "seller" | "none",
-    warrantyDurationDays: "",
-    city: "",
-    province: "",
-    status: "pending_review" as "draft" | "pending_review",
-  });
-  const [images, setImages] = useState<UploadedProductImage[]>([]);
-  const [shippingOptions, setShippingOptions] = useState<ShippingOption[]>([
-    { name: "Standard Delivery", price: 0, estimatedDays: "3-5 days" },
-  ]);
-  const [specifications, setSpecifications] = useState<Specification[]>([]);
-  const [tags, setTags] = useState<string[]>([]);
+  const [formData, setFormData] = useState(initial.fields);
+  const [images, setImages] = useState(initial.images);
+  const [shippingOptions, setShippingOptions] = useState(initial.shippingOptions);
+  const [specifications, setSpecifications] = useState(initial.specifications);
+  const [tags, setTags] = useState(initial.tags);
+  const [variants, setVariants] = useState(initial.variants);
+  const state = { fields: formData, images, shippingOptions, specifications, tags, variants };
   const [tagInput, setTagInput] = useState("");
-  const [variantAttributeDraft, setVariantAttributeDraft] = useState({
-    name: "Size",
-    values: "",
-  });
-  const [variantAttributes, setVariantAttributes] = useState<VariantAttribute[]>([]);
-  const [variantOverrides, setVariantOverrides] = useState<Record<string, VariantOverride>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [categorySearch, setCategorySearch] = useState("");
+  const categories = useQuery(api.categories.getCategoriesTree);
+  const parent = categories?.find((c) => c._id === formData.categoryId);
+  const subcategories = parent?.subcategories;
+  const child = subcategories?.find((c) => c._id === formData.subcategoryId);
+  const classifications = child?.classifications;
+  const matches = (item: { name: string }) =>
+    item.name.toLowerCase().includes(categorySearch.trim().toLowerCase());
+  const matchesSubcategory = (sub: NonNullable<typeof subcategories>[number]) =>
+    matches(sub) || sub.classifications.some(matches);
+  const filteredCategories =
+    categories?.filter((c) => matches(c) || c.subcategories.some(matchesSubcategory)) ?? [];
+  const filteredSubcategories =
+    parent && matches(parent)
+      ? (subcategories ?? [])
+      : (subcategories?.filter(matchesSubcategory) ?? []);
+  const filteredClassifications =
+    (parent && matches(parent)) || (child && matches(child))
+      ? (classifications ?? [])
+      : (classifications?.filter(matches) ?? []);
 
-  // Get categories
-  const categories = useQuery(api.categories.getParentCategories);
-
-  // Get subcategories when category selected
-  const subcategories = useQuery(
-    api.categories.getSubcategories,
-    formData.categoryId ? { parentId: formData.categoryId as Id<"categories"> } : "skip"
-  );
-
-  const classifications = useQuery(
-    api.categories.getSubcategories,
-    formData.subcategoryId
-      ? { parentId: formData.subcategoryId as Id<"categories"> }
-      : "skip"
-  );
-
-  // Mutations
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
   const uploadFile = useStorageUpload();
-  const uploadedImageUrls = useMemo(
-    () =>
-      images
-        .filter((image) => image.status === "uploaded" && image.url)
-        .map((image) => image.url as string),
-    [images]
-  );
-  const variantCombinations = useMemo(
-    () =>
-      buildVariantCombinations(
-        variantAttributes,
-        formData.sku,
-        Number(formData.price) || 0,
-        Number.parseInt(formData.quantity, 10) || 0,
-        uploadedImageUrls[0],
-        variantOverrides
-      ),
-    [formData.price, formData.quantity, formData.sku, uploadedImageUrls, variantAttributes, variantOverrides]
-  );
-  const normalizedCategorySearch = categorySearch.trim().toLowerCase();
-  const filteredCategories = useMemo(
-    () => filterCategoryOptions(categories, normalizedCategorySearch),
-    [categories, normalizedCategorySearch]
-  );
-  const filteredSubcategories = useMemo(
-    () => filterCategoryOptions(subcategories, normalizedCategorySearch),
-    [normalizedCategorySearch, subcategories]
-  );
-  const filteredClassifications = useMemo(
-    () => filterCategoryOptions(classifications, normalizedCategorySearch),
-    [classifications, normalizedCategorySearch]
-  );
+  const uploaded = useRef(new Map<string, string>());
+  const previews = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    const urls = previews.current;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
 
-  const validateForm = (asDraft: boolean): boolean => {
-    const newErrors: Record<string, string> = {};
-    const isSubmission = !asDraft;
-    const uploadedImageUrls = images
-      .filter((image) => image.status === "uploaded" && image.url)
-      .map((image) => image.url as string);
-    const keyFeatures = formData.keyFeatures
-      .split("\n")
-      .map((feature) => feature.trim())
-      .filter(Boolean);
-    if (!formData.title.trim()) {
-      newErrors.title = "Title is required";
-    } else if (formData.title.length < 5) {
-      newErrors.title = "Title must be at least 5 characters";
-    }
-
-    if (!formData.description.trim()) {
-      newErrors.description = "Description is required";
-    } else if (isSubmission && formData.description.length < 50) {
-      newErrors.description = "Description must be at least 50 characters";
-    }
-
-    if (isSubmission && !formData.brand.trim()) {
-      newErrors.brand = "Brand is required";
-    }
-
-    if (isSubmission && !formData.sku.trim()) {
-      newErrors.sku = "SKU is required";
-    }
-
-    if (isSubmission && formData.shortDescription.trim().length < 20) {
-      newErrors.shortDescription = "Short description must be at least 20 characters";
-    }
-
-    if (isSubmission && (keyFeatures.length < 3 || keyFeatures.length > 5)) {
-      newErrors.keyFeatures = "Add 3-5 key features";
-    }
-
-    if (!formData.price || parseFloat(formData.price) <= 0) {
-      newErrors.price = "Please enter a valid price";
-    }
-
-    if (!formData.categoryId) {
-      newErrors.categoryId = "Please select a category";
-    }
-
-    if (isSubmission && !formData.subcategoryId) {
-      newErrors.subcategoryId = "Please select a subcategory";
-    }
-
-    if (isSubmission && !formData.classificationId) {
-      newErrors.classificationId = "Please select a classification";
-    }
-
-    if (isSubmission && uploadedImageUrls.length < MIN_PRODUCT_IMAGE_COUNT) {
-      newErrors.images = `Please add at least ${MIN_PRODUCT_IMAGE_COUNT} images`;
-    }
-
-    if (images.some((image) => image.status === "uploading")) {
-      newErrors.images = "Please wait for image uploads to finish";
-    }
-
-    if (parseInt(formData.quantity) < 1) {
-      newErrors.quantity = "Quantity must be at least 1";
-    }
-
-    if (
-      formData.lowStockThreshold &&
-      parseInt(formData.lowStockThreshold) >= parseInt(formData.quantity)
-    ) {
-      newErrors.lowStockThreshold = "Low-stock threshold must be lower than quantity";
-    }
-
-    if (
-      isSubmission &&
-      formData.availabilityStatus === "preorder" &&
-      !formData.preorderExpectedShipDate
-    ) {
-      newErrors.preorderExpectedShipDate = "Expected ship date is required for preorder items";
-    }
-
-    // Validate shipping options
-    const validShipping = shippingOptions.filter(
-      (opt) => opt.name.trim() && opt.estimatedDays.trim()
-    );
-    if (validShipping.length === 0) {
-      newErrors.shipping = "Please add at least one shipping option";
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = async (asDraft = false) => {
-    if (!validateForm(asDraft)) {
-      toast.error("Please fix the errors before submitting");
+  async function handleSubmit(asDraft: boolean) {
+    if (submitting.current || isUploadingImages) return;
+    const issues = validateListing(state);
+    if (!classifications?.some((c) => c._id === formData.classificationId))
+      issues.categoryId = "Select an active category, subcategory and classification.";
+    setErrors(issues);
+    if (Object.keys(issues).length) {
+      toast.error(Object.values(issues)[0]);
       return;
     }
-
+    submitting.current = true;
     setIsSubmitting(true);
-
     try {
-      const uploadedImageUrls = images
-        .filter((image) => image.status === "uploaded" && image.url)
-        .map((image) => image.url as string);
-      const keyFeatures = formData.keyFeatures
-        .split("\n")
-        .map((feature) => feature.trim())
-        .filter(Boolean);
-      const validSpecifications = specifications.filter(
-        (spec) => spec.key.trim() && spec.value.trim()
+      for (const image of images) {
+        if (!image.file || uploaded.current.has(image.url)) continue;
+        const outcome = await uploadFile(image.file);
+        if (!mounted.current) return;
+        if (outcome.status !== "uploaded") throw new Error(storageUploadMessage(outcome));
+        uploaded.current.set(image.url, outcome.url);
+      }
+      await onSave(
+        buildListingPayload(state, asDraft ? "draft" : "pending_review", uploaded.current),
       );
-      const lowStockThreshold = formData.lowStockThreshold
-        ? parseInt(formData.lowStockThreshold)
-        : undefined;
-      const preorderExpectedShipDate =
-        formData.preorderExpectedShipDate &&
-        formData.availabilityStatus === "preorder"
-          ? new Date(formData.preorderExpectedShipDate).getTime()
-          : undefined;
-
-      await onSave({
-        title: formData.title.trim(),
-        brand: formData.brand.trim() || undefined,
-        sku: formData.sku.trim() || undefined,
-        shortDescription: formData.shortDescription.trim() || undefined,
-        description: formData.description.trim(),
-        keyFeatures: keyFeatures.length > 0 ? keyFeatures : undefined,
-        price: parseFloat(formData.price),
-        compareAtPrice: formData.compareAtPrice
-          ? parseFloat(formData.compareAtPrice)
-          : undefined,
-        categoryId: formData.categoryId as Id<"categories">,
-        subcategoryId: formData.subcategoryId
-          ? (formData.subcategoryId as Id<"categories">)
-          : undefined,
-        classificationId: formData.classificationId
-          ? (formData.classificationId as Id<"categories">)
-          : undefined,
-        images: uploadedImageUrls,
-        condition: formData.condition,
-        quantity: parseInt(formData.quantity),
-        lowStockThreshold,
-        availabilityStatus: formData.availabilityStatus,
-        preorder:
-          formData.availabilityStatus === "preorder"
-            ? {
-                isPreorder: true,
-                expectedShipDate: preorderExpectedShipDate,
-              }
-            : undefined,
-        weightKg: formData.weightKg ? parseFloat(formData.weightKg) : undefined,
-        warranty: {
-          type: formData.warrantyType,
-          durationDays: formData.warrantyDurationDays
-            ? parseInt(formData.warrantyDurationDays)
-            : undefined,
-        },
-        countryOfOrigin: formData.countryOfOrigin.trim() || undefined,
-        modelNumber: formData.modelNumber.trim() || undefined,
-        specifications: validSpecifications,
-        variantAttributes:
-          variantAttributes.length > 0 ? variantAttributes : undefined,
-        variantCombinations:
-          variantCombinations.length > 0 ? variantCombinations : undefined,
-        tags: tags.length > 0 ? tags : undefined,
-        location:
-          formData.city && formData.province
-            ? { city: formData.city, province: formData.province }
-            : undefined,
-        shippingOptions: shippingOptions.filter(
-          (opt) => opt.name.trim() && opt.estimatedDays.trim()
-        ),
-        status: asDraft ? "draft" : "pending_review",
-      });
-
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to create listing";
-      toast.error(errorMessage);
-    } finally {
+    } catch (error) {
+      if (!mounted.current) return;
+      submitting.current = false;
       setIsSubmitting(false);
+      toast.error(error instanceof Error ? error.message : "Failed to save listing");
     }
-  };
+  }
 
   const addShippingOption = () => {
-    setShippingOptions([
-      ...shippingOptions,
-      { name: "", price: 0, estimatedDays: "" },
-    ]);
+    setShippingOptions([...shippingOptions, { name: "", price: 0, estimatedDays: "" }]);
   };
 
   const removeShippingOption = (index: number) => {
@@ -487,8 +158,8 @@ export function ListingForm({ heading, onSave }: {
 
   const updateShippingOption = (
     index: number,
-    field: keyof ShippingOption,
-    value: string | number
+    field: keyof ListingPayload["shippingOptions"][number],
+    value: string | number,
   ) => {
     const updated = [...shippingOptions];
     updated[index] = { ...updated[index], [field]: value };
@@ -501,17 +172,13 @@ export function ListingForm({ heading, onSave }: {
 
   const addSuggestedSpecification = (key: string) => {
     setSpecifications((current) => {
-      const hasField = current.some(
-        (spec) => spec.key.trim().toLowerCase() === key.toLowerCase()
-      );
+      const hasField = current.some((spec) => spec.key.trim().toLowerCase() === key.toLowerCase());
       if (hasField) return current;
 
-      const firstEmptyIndex = current.findIndex(
-        (spec) => !spec.key.trim() && !spec.value.trim()
-      );
+      const firstEmptyIndex = current.findIndex((spec) => !spec.key.trim() && !spec.value.trim());
       if (firstEmptyIndex >= 0) {
         return current.map((spec, index) =>
-          index === firstEmptyIndex ? { key, value: "" } : spec
+          index === firstEmptyIndex ? { key, value: "" } : spec,
         );
       }
 
@@ -523,52 +190,10 @@ export function ListingForm({ heading, onSave }: {
     setSpecifications(specifications.filter((_, i) => i !== index));
   };
 
-  const updateSpecification = (
-    index: number,
-    field: keyof Specification,
-    value: string
-  ) => {
+  const updateSpecification = (index: number, field: "key" | "value", value: string) => {
     const updated = [...specifications];
     updated[index] = { ...updated[index], [field]: value };
     setSpecifications(updated);
-  };
-
-  const addVariantAttribute = () => {
-    const values = parseVariantValues(variantAttributeDraft.values);
-    const name = variantAttributeDraft.name.trim();
-    if (!name || values.length === 0) {
-      toast.error("Choose a variant attribute and add at least one value");
-      return;
-    }
-
-    setVariantAttributes((current) => {
-      const withoutExisting = current.filter(
-        (attribute) => attribute.name.toLowerCase() !== name.toLowerCase()
-      );
-      return [...withoutExisting, { name, values }];
-    });
-    setVariantAttributeDraft({ ...variantAttributeDraft, values: "" });
-  };
-
-  const removeVariantAttribute = (name: string) => {
-    setVariantAttributes((current) =>
-      current.filter((attribute) => attribute.name !== name)
-    );
-    setVariantOverrides({});
-  };
-
-  const updateVariantOverride = (
-    combinationId: string,
-    field: keyof VariantOverride,
-    value: string
-  ) => {
-    setVariantOverrides((current) => ({
-      ...current,
-      [combinationId]: {
-        ...(current[combinationId] ?? {}),
-        [field]: value,
-      },
-    }));
   };
 
   const addTag = () => {
@@ -583,139 +208,63 @@ export function ListingForm({ heading, onSave }: {
     setTags(tags.filter((t) => t !== tag));
   };
 
-  const clearImageError = () => {
-    setErrors((currentErrors) => {
-      if (!currentErrors.images) {
-        return currentErrors;
-      }
-
-      const rest = { ...currentErrors };
-      delete rest.images;
-      return rest;
-    });
-  };
-
-  const uploadImage = async (file: File, imageId: string) => {
-    // The image is used only once the file is registered to the signed-in owner. Any other outcome is shown on the image.
-    const outcome = await uploadFile(file);
-    if (outcome.status === "uploaded") {
-      const { storageId, url } = outcome;
-      setImages((currentImages) =>
-        currentImages.map((image) =>
-          image.id === imageId
-            ? {
-                ...image,
-                status: "uploaded",
-                storageId,
-                url,
-                error: undefined,
-              }
-            : image
-        )
-      );
-      clearImageError();
-      return true;
-    }
-
-    const message = storageUploadMessage(outcome);
-    setImages((currentImages) =>
-      currentImages.map((image) =>
-        image.id === imageId
-          ? {
-              ...image,
-              status: "failed",
-              error: message,
-            }
-          : image
-      )
-    );
-    return false;
-  };
-
-  const handleImageUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const selectedFiles = Array.from(event.target.files ?? []);
+  async function handleImageUpload(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-
-    if (selectedFiles.length === 0) {
-      return;
-    }
-
-    const { acceptedFiles, errors: validationErrors } = validateProductImageFiles(
-      selectedFiles,
-      images.length
-    );
-
-    if (validationErrors.length > 0) {
-      setErrors((currentErrors) => ({
-        ...currentErrors,
-        images: validationErrors[0],
-      }));
-      toast.error(validationErrors[0]);
-    }
-
-    if (acceptedFiles.length === 0) {
-      return;
-    }
-
-    const inspectedFiles = await Promise.all(
-      acceptedFiles.map(async (file) => ({
-        file,
-        error: await validateProductImageDimensions(file),
-      }))
-    );
-    const dimensionErrors = inspectedFiles
-      .map((result) => result.error)
-      .filter((error): error is string => Boolean(error));
-    const uploadableFiles = inspectedFiles
-      .filter((result) => !result.error)
-      .map((result) => result.file);
-
-    if (dimensionErrors.length > 0) {
-      setErrors((currentErrors) => ({
-        ...currentErrors,
-        images: dimensionErrors[0],
-      }));
-      toast.error(dimensionErrors[0]);
-    }
-
-    if (uploadableFiles.length === 0) {
-      return;
-    }
-
+    if (!files.length || isUploadingImages || submitting.current) return;
+    const result = validateProductImageFiles(files, images.length);
     setIsUploadingImages(true);
-
-    let failedUploads = 0;
-
-    for (const file of uploadableFiles) {
-      const imageId = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-      setImages((currentImages) => [
-        ...currentImages,
-        {
-          id: imageId,
-          fileName: file.name,
-          status: "uploading",
-        },
-      ]);
-
-      const didUpload = await uploadImage(file, imageId);
-      if (!didUpload) {
-        failedUploads += 1;
-      }
-    }
-
-    setIsUploadingImages(false);
-
-    if (failedUploads > 0) {
-      toast.error(
-        `${failedUploads} image upload${failedUploads === 1 ? "" : "s"} failed. Successful uploads were kept.`
+    try {
+      const inspected = await Promise.all(
+        result.acceptedFiles.map(async (file) => ({
+          file,
+          dimensions: await inspectProductImage(file),
+        })),
       );
+      if (!mounted.current) return;
+      const additions = inspected.flatMap(({ file, dimensions }) => {
+        if (typeof dimensions === "string") {
+          result.errors.push(dimensions);
+          return [];
+        }
+        const url = URL.createObjectURL(file);
+        previews.current.add(url);
+        return [{ file, url, ...dimensions, sizeBytes: file.size, mimeType: file.type }];
+      });
+      setImages((current) => [...current, ...additions]);
+      if (result.errors.length) toast.error(result.errors[0]);
+      setErrors((current) => {
+        const next = { ...current };
+        if (result.errors.length) next.images = result.errors[0];
+        else delete next.images;
+        return next;
+      });
+    } finally {
+      if (mounted.current) setIsUploadingImages(false);
     }
-  };
+  }
 
-  const removeImage = (index: number) => {
+  function removeImage(index: number) {
+    const { url } = images[index];
+    if (previews.current.delete(url)) URL.revokeObjectURL(url);
+    uploaded.current.delete(url);
     setImages(images.filter((_, i) => i !== index));
-  };
+    if (index === 0) setFormData({ ...formData, primaryWhiteBackground: false });
+    const prune = (media: Record<string, string[]>) =>
+      Object.fromEntries(
+        Object.entries(media).map(([key, urls]) => [key, urls.filter((item) => item !== url)]),
+      );
+    setVariants({
+      ...variants,
+      colorMedia: prune(variants.colorMedia),
+      combinationMedia: prune(variants.combinationMedia),
+      existingCombinations: variants.existingCombinations.map((row) => ({
+        ...row,
+        primaryImage: row.primaryImage === url ? undefined : row.primaryImage,
+        galleryImages: row.galleryImages?.filter((item) => item !== url),
+      })),
+    });
+  }
 
   return (
     <div className="container py-6">
@@ -731,7 +280,7 @@ export function ListingForm({ heading, onSave }: {
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
-            <BreadcrumbPage>Create Listing</BreadcrumbPage>
+            <BreadcrumbPage>{heading}</BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
@@ -740,14 +289,12 @@ export function ListingForm({ heading, onSave }: {
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Form */}
-        <div className="lg:col-span-2 space-y-6">
+        <div inert={isSubmitting} className="lg:col-span-2 min-w-0 space-y-6">
           {/* Basic Info */}
           <Card>
             <CardHeader>
               <CardTitle>Basic Information</CardTitle>
-              <CardDescription>
-                Add the essential details about your product
-              </CardDescription>
+              <CardDescription>Add the essential details about your product</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
@@ -756,14 +303,10 @@ export function ListingForm({ heading, onSave }: {
                   id="title"
                   placeholder="e.g., Honda Civic Front Brake Pads"
                   value={formData.title}
-                  onChange={(e) =>
-                    setFormData({ ...formData, title: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                   className={errors.title ? "border-destructive" : ""}
                 />
-                {errors.title && (
-                  <p className="text-sm text-destructive">{errors.title}</p>
-                )}
+                {errors.title && <p className="text-sm text-destructive">{errors.title}</p>}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -773,14 +316,10 @@ export function ListingForm({ heading, onSave }: {
                     id="brand"
                     placeholder="e.g., Samsung, Nike, Getitonline"
                     value={formData.brand}
-                    onChange={(e) =>
-                      setFormData({ ...formData, brand: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
                     className={errors.brand ? "border-destructive" : ""}
                   />
-                  {errors.brand && (
-                    <p className="text-sm text-destructive">{errors.brand}</p>
-                  )}
+                  {errors.brand && <p className="text-sm text-destructive">{errors.brand}</p>}
                 </div>
 
                 <div className="space-y-2">
@@ -789,14 +328,10 @@ export function ListingForm({ heading, onSave }: {
                     id="sku"
                     placeholder="Unique seller SKU"
                     value={formData.sku}
-                    onChange={(e) =>
-                      setFormData({ ...formData, sku: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
                     className={errors.sku ? "border-destructive" : ""}
                   />
-                  {errors.sku && (
-                    <p className="text-sm text-destructive">{errors.sku}</p>
-                  )}
+                  {errors.sku && <p className="text-sm text-destructive">{errors.sku}</p>}
                 </div>
               </div>
 
@@ -806,15 +341,11 @@ export function ListingForm({ heading, onSave }: {
                   id="shortDescription"
                   placeholder="One-line buyer-facing summary"
                   value={formData.shortDescription}
-                  onChange={(e) =>
-                    setFormData({ ...formData, shortDescription: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, shortDescription: e.target.value })}
                   className={errors.shortDescription ? "border-destructive" : ""}
                 />
                 {errors.shortDescription && (
-                  <p className="text-sm text-destructive">
-                    {errors.shortDescription}
-                  </p>
+                  <p className="text-sm text-destructive">{errors.shortDescription}</p>
                 )}
               </div>
 
@@ -822,11 +353,9 @@ export function ListingForm({ heading, onSave }: {
                 <Label htmlFor="keyFeatures">Key Features *</Label>
                 <Textarea
                   id="keyFeatures"
-                  placeholder="Add one feature per line"
+                  placeholder="Add 3–5 features, one per line"
                   value={formData.keyFeatures}
-                  onChange={(e) =>
-                    setFormData({ ...formData, keyFeatures: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, keyFeatures: e.target.value })}
                   rows={4}
                   className={errors.keyFeatures ? "border-destructive" : ""}
                 />
@@ -841,9 +370,7 @@ export function ListingForm({ heading, onSave }: {
                   id="description"
                   placeholder="Describe your product in detail. Include condition, features, and any relevant information buyers should know."
                   value={formData.description}
-                  onChange={(e) =>
-                    setFormData({ ...formData, description: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   rows={6}
                   className={errors.description ? "border-destructive" : ""}
                 />
@@ -851,12 +378,23 @@ export function ListingForm({ heading, onSave }: {
                   <p className="text-sm text-destructive">{errors.description}</p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  {formData.description.length}/2000 characters
+                  {formData.description.length} characters
                 </p>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2 sm:col-span-2">
+                  {!categories ? (
+                    <p>Loading categories…</p>
+                  ) : !categories.length ? (
+                    <p>No active categories available.</p>
+                  ) : !filteredCategories.length ? (
+                    <p>No matching categories.</p>
+                  ) : subcategories && !subcategories.length ? (
+                    <p>No active subcategories.</p>
+                  ) : classifications && !classifications.length ? (
+                    <p>No active classifications. Ask an admin to complete this category.</p>
+                  ) : null}
                   <Label htmlFor="categorySearch">Search Categories</Label>
                   <Input
                     id="categorySearch"
@@ -879,7 +417,10 @@ export function ListingForm({ heading, onSave }: {
                       })
                     }
                   >
-                    <SelectTrigger className={errors.categoryId ? "border-destructive" : ""}>
+                    <SelectTrigger
+                      id="category"
+                      className={errors.categoryId ? "border-destructive" : ""}
+                    >
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
                     <SelectContent>
@@ -896,7 +437,7 @@ export function ListingForm({ heading, onSave }: {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="subcategory">Subcategory</Label>
+                  <Label htmlFor="subcategory">Subcategory *</Label>
                   <Select
                     value={formData.subcategoryId}
                     onValueChange={(value) =>
@@ -908,7 +449,10 @@ export function ListingForm({ heading, onSave }: {
                     }
                     disabled={!formData.categoryId || !subcategories?.length}
                   >
-                    <SelectTrigger className={errors.subcategoryId ? "border-destructive" : ""}>
+                    <SelectTrigger
+                      id="subcategory"
+                      className={errors.subcategoryId ? "border-destructive" : ""}
+                    >
                       <SelectValue placeholder="Select subcategory" />
                     </SelectTrigger>
                     <SelectContent>
@@ -929,12 +473,13 @@ export function ListingForm({ heading, onSave }: {
                 <Label htmlFor="classification">Classification *</Label>
                 <Select
                   value={formData.classificationId}
-                  onValueChange={(value) =>
-                    setFormData({ ...formData, classificationId: value })
-                  }
+                  onValueChange={(value) => setFormData({ ...formData, classificationId: value })}
                   disabled={!formData.subcategoryId || !classifications?.length}
                 >
-                  <SelectTrigger className={errors.classificationId ? "border-destructive" : ""}>
+                  <SelectTrigger
+                    id="classification"
+                    className={errors.classificationId ? "border-destructive" : ""}
+                  >
                     <SelectValue placeholder="Select classification" />
                   </SelectTrigger>
                   <SelectContent>
@@ -978,7 +523,7 @@ export function ListingForm({ heading, onSave }: {
             <CardHeader>
               <CardTitle>Images</CardTitle>
               <CardDescription>
-                Add 3-8 JPG or PNG photos. Each image must be at least 1000x1000 and under 5 MB.
+                Add 3-8 JPG or PNG photos. Each image must be at least 1000x1000 and up to 5 MB.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -986,37 +531,18 @@ export function ListingForm({ heading, onSave }: {
                 {images.map((image, index) => (
                   <div key={index} className="relative group">
                     <div className="aspect-square overflow-hidden rounded-lg bg-muted">
-                      {image.status === "uploaded" && image.url ? (
-                        <img
-                          src={image.url}
-                          alt={`Product ${index + 1}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center">
-                          {image.status === "uploading" ? (
-                            <>
-                              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                              <span className="text-xs text-muted-foreground">
-                                Uploading {image.fileName}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <AlertCircle className="h-6 w-6 text-destructive" />
-                              <span className="text-xs text-destructive">
-                                {image.error || "Upload failed"}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      )}
+                      <img
+                        src={image.url}
+                        alt={`Product ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
                     </div>
                     <Button
                       variant="destructive"
                       type="button"
                       size="icon"
-                      className="absolute top-2 right-2 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-2 right-2 h-6 w-6"
+                      aria-label={`Remove photo ${index + 1}`}
                       onClick={() => removeImage(index)}
                     >
                       <X className="h-3 w-3" />
@@ -1051,15 +577,24 @@ export function ListingForm({ heading, onSave }: {
                         <ImagePlus className="h-8 w-8 text-muted-foreground" />
                       )}
                       <span className="text-xs text-muted-foreground">
-                        {isUploadingImages ? "Uploading..." : "Add Photo"}
+                        {isUploadingImages ? "Checking..." : "Add Photo"}
                       </span>
                     </button>
                   </>
                 )}
               </div>
-              {errors.images && (
-                <p className="mt-2 text-sm text-destructive">{errors.images}</p>
-              )}
+              <Label className="mt-4">
+                <input
+                  type="checkbox"
+                  disabled={!images.length}
+                  checked={formData.primaryWhiteBackground}
+                  onChange={(e) =>
+                    setFormData({ ...formData, primaryWhiteBackground: e.target.checked })
+                  }
+                />
+                I confirm the primary image uses a white background.
+              </Label>
+              {errors.images && <p className="mt-2 text-sm text-destructive">{errors.images}</p>}
             </CardContent>
           </Card>
 
@@ -1079,14 +614,10 @@ export function ListingForm({ heading, onSave }: {
                     step="0.01"
                     placeholder="0.00"
                     value={formData.price}
-                    onChange={(e) =>
-                      setFormData({ ...formData, price: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, price: e.target.value })}
                     className={errors.price ? "border-destructive" : ""}
                   />
-                  {errors.price && (
-                    <p className="text-sm text-destructive">{errors.price}</p>
-                  )}
+                  {errors.price && <p className="text-sm text-destructive">{errors.price}</p>}
                 </div>
 
                 <div className="space-y-2">
@@ -1098,9 +629,7 @@ export function ListingForm({ heading, onSave }: {
                     step="0.01"
                     placeholder="Original price"
                     value={formData.compareAtPrice}
-                    onChange={(e) =>
-                      setFormData({ ...formData, compareAtPrice: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, compareAtPrice: e.target.value })}
                   />
                   <p className="text-xs text-muted-foreground">Optional, for showing discounts</p>
                 </div>
@@ -1110,16 +639,12 @@ export function ListingForm({ heading, onSave }: {
                   <Input
                     id="quantity"
                     type="number"
-                    min="1"
+                    min="0"
                     value={formData.quantity}
-                    onChange={(e) =>
-                      setFormData({ ...formData, quantity: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
                     className={errors.quantity ? "border-destructive" : ""}
                   />
-                  {errors.quantity && (
-                    <p className="text-sm text-destructive">{errors.quantity}</p>
-                  )}
+                  {errors.quantity && <p className="text-sm text-destructive">{errors.quantity}</p>}
                 </div>
               </div>
 
@@ -1141,9 +666,7 @@ export function ListingForm({ heading, onSave }: {
                     className={errors.lowStockThreshold ? "border-destructive" : ""}
                   />
                   {errors.lowStockThreshold && (
-                    <p className="text-sm text-destructive">
-                      {errors.lowStockThreshold}
-                    </p>
+                    <p className="text-sm text-destructive">{errors.lowStockThreshold}</p>
                   )}
                 </div>
 
@@ -1158,11 +681,13 @@ export function ListingForm({ heading, onSave }: {
                       })
                     }
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="availabilityStatus">
                       <SelectValue placeholder="Select availability" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="in_stock">In stock</SelectItem>
+                      <SelectItem value="low_stock">Low stock</SelectItem>
+                      <SelectItem value="out_of_stock">Out of stock</SelectItem>
                       <SelectItem value="preorder">Preorder</SelectItem>
                     </SelectContent>
                   </Select>
@@ -1177,18 +702,14 @@ export function ListingForm({ heading, onSave }: {
                     step="0.01"
                     placeholder="e.g., 1.25"
                     value={formData.weightKg}
-                    onChange={(e) =>
-                      setFormData({ ...formData, weightKg: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, weightKg: e.target.value })}
                   />
                 </div>
               </div>
 
               {formData.availabilityStatus === "preorder" && (
                 <div className="space-y-2">
-                  <Label htmlFor="preorderExpectedShipDate">
-                    Expected Ship Date *
-                  </Label>
+                  <Label htmlFor="preorderExpectedShipDate">Expected Ship Date (optional)</Label>
                   <Input
                     id="preorderExpectedShipDate"
                     type="date"
@@ -1199,14 +720,10 @@ export function ListingForm({ heading, onSave }: {
                         preorderExpectedShipDate: e.target.value,
                       })
                     }
-                    className={
-                      errors.preorderExpectedShipDate ? "border-destructive" : ""
-                    }
+                    className={errors.preorderExpectedShipDate ? "border-destructive" : ""}
                   />
                   {errors.preorderExpectedShipDate && (
-                    <p className="text-sm text-destructive">
-                      {errors.preorderExpectedShipDate}
-                    </p>
+                    <p className="text-sm text-destructive">{errors.preorderExpectedShipDate}</p>
                   )}
                 </div>
               )}
@@ -1217,9 +734,7 @@ export function ListingForm({ heading, onSave }: {
           <Card>
             <CardHeader>
               <CardTitle>Shipping Options</CardTitle>
-              <CardDescription>
-                Define shipping methods and their costs
-              </CardDescription>
+              <CardDescription>Define shipping methods and their costs</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {shippingOptions.map((option, index) => (
@@ -1228,31 +743,26 @@ export function ListingForm({ heading, onSave }: {
                     <Input
                       placeholder="Shipping method"
                       value={option.name}
-                      onChange={(e) =>
-                        updateShippingOption(index, "name", e.target.value)
-                      }
+                      onChange={(e) => updateShippingOption(index, "name", e.target.value)}
                     />
                     <Input
                       type="number"
                       min="0"
                       placeholder="Price (ZMW)"
-                      value={option.price}
-                      onChange={(e) =>
-                        updateShippingOption(index, "price", parseFloat(e.target.value) || 0)
-                      }
+                      value={Number.isFinite(option.price) ? option.price : ""}
+                      onChange={(e) => updateShippingOption(index, "price", e.target.valueAsNumber)}
                     />
                     <Input
                       placeholder="Est. delivery (e.g., 3-5 days)"
                       value={option.estimatedDays}
-                      onChange={(e) =>
-                        updateShippingOption(index, "estimatedDays", e.target.value)
-                      }
+                      onChange={(e) => updateShippingOption(index, "estimatedDays", e.target.value)}
                     />
                   </div>
                   {shippingOptions.length > 1 && (
                     <Button
                       variant="ghost"
                       size="icon"
+                      aria-label="Remove shipping option"
                       onClick={() => removeShippingOption(index)}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
@@ -1260,9 +770,7 @@ export function ListingForm({ heading, onSave }: {
                   )}
                 </div>
               ))}
-              {errors.shipping && (
-                <p className="text-sm text-destructive">{errors.shipping}</p>
-              )}
+              {errors.shipping && <p className="text-sm text-destructive">{errors.shipping}</p>}
               <Button variant="outline" size="sm" onClick={addShippingOption}>
                 <Plus className="mr-2 h-4 w-4" />
                 Add Shipping Option
@@ -1274,9 +782,7 @@ export function ListingForm({ heading, onSave }: {
           <Card>
             <CardHeader>
               <CardTitle>Location</CardTitle>
-              <CardDescription>
-                Where is the item located? (Optional)
-              </CardDescription>
+              <CardDescription>Where is the item located? (Optional)</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -1286,20 +792,16 @@ export function ListingForm({ heading, onSave }: {
                     id="city"
                     placeholder="e.g., Lusaka"
                     value={formData.city}
-                    onChange={(e) =>
-                      setFormData({ ...formData, city: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="province">Province</Label>
                   <Select
                     value={formData.province}
-                    onValueChange={(value) =>
-                      setFormData({ ...formData, province: value })
-                    }
+                    onValueChange={(value) => setFormData({ ...formData, province: value })}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="province">
                       <SelectValue placeholder="Select province" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1312,6 +814,53 @@ export function ListingForm({ heading, onSave }: {
                   </Select>
                 </div>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Product and package</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                The package uses the same dimensions and weight as the product.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {(["lengthCm", "widthCm", "heightCm"] as const).map((field, index) => (
+                  <label key={field}>
+                    {["Length", "Width", "Height"][index]} (cm)
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={formData[field]}
+                      onChange={(e) => setFormData({ ...formData, [field]: e.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <label className="block">
+                Material
+                <Input
+                  value={formData.material}
+                  onChange={(e) => setFormData({ ...formData, material: e.target.value })}
+                />
+              </label>
+              <label className="block">
+                Colour (used when there are no Color variants)
+                <Input
+                  value={formData.color}
+                  onChange={(e) => setFormData({ ...formData, color: e.target.value })}
+                />
+              </label>
+              <label className="block">
+                Optional add-ons, one per line (name | price in ZMW | optional description)
+                <Textarea
+                  value={formData.addOnsText}
+                  placeholder="Gift wrap | 10 | Recycled paper"
+                  onChange={(e) => setFormData({ ...formData, addOnsText: e.target.value })}
+                />
+              </label>
             </CardContent>
           </Card>
 
@@ -1346,9 +895,7 @@ export function ListingForm({ heading, onSave }: {
                     id="modelNumber"
                     placeholder="Manufacturer model"
                     value={formData.modelNumber}
-                    onChange={(e) =>
-                      setFormData({ ...formData, modelNumber: e.target.value })
-                    }
+                    onChange={(e) => setFormData({ ...formData, modelNumber: e.target.value })}
                   />
                 </div>
 
@@ -1363,15 +910,13 @@ export function ListingForm({ heading, onSave }: {
                       })
                     }
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id="warrantyType">
                       <SelectValue placeholder="Select warranty" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">No warranty</SelectItem>
                       <SelectItem value="seller">Seller warranty</SelectItem>
-                      <SelectItem value="manufacturer">
-                        Manufacturer warranty
-                      </SelectItem>
+                      <SelectItem value="manufacturer">Manufacturer warranty</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -1379,9 +924,23 @@ export function ListingForm({ heading, onSave }: {
 
               {formData.warrantyType !== "none" && (
                 <div className="space-y-2">
-                  <Label htmlFor="warrantyDurationDays">
-                    Warranty Duration (days)
-                  </Label>
+                  <label className="block">
+                    Warranty provider
+                    <Input
+                      value={formData.warrantyProvider}
+                      onChange={(e) =>
+                        setFormData({ ...formData, warrantyProvider: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="block">
+                    Warranty terms
+                    <Textarea
+                      value={formData.warrantyTerms}
+                      onChange={(e) => setFormData({ ...formData, warrantyTerms: e.target.value })}
+                    />
+                  </label>
+                  <Label htmlFor="warrantyDurationDays">Warranty Duration (days)</Label>
                   <Input
                     id="warrantyDurationDays"
                     type="number"
@@ -1400,160 +959,13 @@ export function ListingForm({ heading, onSave }: {
             </CardContent>
           </Card>
 
-          {/* Variants */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Variants</CardTitle>
-              <CardDescription>
-                Generate option combinations with per-variant price, stock, SKU, status, and image.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 md:grid-cols-[180px_1fr_auto]">
-                <Select
-                  value={variantAttributeDraft.name}
-                  onValueChange={(name) =>
-                    setVariantAttributeDraft({ ...variantAttributeDraft, name })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Attribute" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {VARIANT_ATTRIBUTE_OPTIONS.map((option) => (
-                      <SelectItem key={option} value={option}>
-                        {option}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  value={variantAttributeDraft.values}
-                  onChange={(event) =>
-                    setVariantAttributeDraft({
-                      ...variantAttributeDraft,
-                      values: event.target.value,
-                    })
-                  }
-                  placeholder="Values separated by comma or pipe, e.g. 1|2|3 or Black, Silver"
-                />
-                <Button type="button" variant="outline" onClick={addVariantAttribute}>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Add
-                </Button>
-              </div>
-
-              {variantAttributes.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {variantAttributes.map((attribute) => (
-                    <span
-                      key={attribute.name}
-                      className="inline-flex items-center gap-2 rounded-md border px-3 py-1 text-sm"
-                    >
-                      {attribute.name}: {attribute.values.join(", ")}
-                      <button
-                        type="button"
-                        onClick={() => removeVariantAttribute(attribute.name)}
-                        className="text-muted-foreground hover:text-destructive"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {variantCombinations.length > 0 && (
-                <div className="overflow-x-auto rounded-lg border">
-                  <div className="grid min-w-[760px] grid-cols-[1.5fr_1fr_110px_110px_140px_1fr] gap-2 border-b bg-muted/40 p-3 text-xs font-medium uppercase text-muted-foreground">
-                    <span>Combination</span>
-                    <span>SKU</span>
-                    <span>Price</span>
-                    <span>Stock</span>
-                    <span>Status</span>
-                    <span>Image</span>
-                  </div>
-                  {variantCombinations.map((combination) => (
-                    <div
-                      key={combination.id}
-                      className="grid min-w-[760px] grid-cols-[1.5fr_1fr_110px_110px_140px_1fr] gap-2 border-b p-3 last:border-b-0"
-                    >
-                      <span className="text-sm">
-                        {combination.attributes
-                          .map((attribute) => `${attribute.name}: ${attribute.value}`)
-                          .join(" • ")}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {combination.sku}
-                      </span>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={variantOverrides[combination.id]?.price ?? String(combination.price)}
-                        onChange={(event) =>
-                          updateVariantOverride(combination.id, "price", event.target.value)
-                        }
-                      />
-                      <Input
-                        type="number"
-                        min="0"
-                        value={variantOverrides[combination.id]?.stock ?? String(combination.stock)}
-                        onChange={(event) =>
-                          updateVariantOverride(combination.id, "stock", event.target.value)
-                        }
-                      />
-                      <Select
-                        value={variantOverrides[combination.id]?.status ?? combination.status}
-                        onValueChange={(status) =>
-                          updateVariantOverride(combination.id, "status", status)
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="active">Active</SelectItem>
-                          <SelectItem value="inactive">Inactive</SelectItem>
-                          <SelectItem value="out_of_stock">Out of stock</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Select
-                        value={variantOverrides[combination.id]?.primaryImage || combination.primaryImage || "default"}
-                        onValueChange={(primaryImage) =>
-                          updateVariantOverride(
-                            combination.id,
-                            "primaryImage",
-                            primaryImage === "default" ? "" : primaryImage
-                          )
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Default image" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="default">Default image</SelectItem>
-                          {uploadedImageUrls.map((url, index) => (
-                            <SelectItem key={url} value={url}>
-                              Image {index + 1}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <ListingVariants state={state} onChange={setVariants} />
 
           {/* Specifications */}
           <Card>
             <CardHeader>
               <CardTitle>Specifications</CardTitle>
-              <CardDescription>
-                Add technical details about your product
-              </CardDescription>
+              <CardDescription>Add technical details about your product</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex flex-wrap gap-2">
@@ -1564,7 +976,7 @@ export function ListingForm({ heading, onSave }: {
                     variant="outline"
                     size="sm"
                     disabled={specifications.some(
-                      (spec) => spec.key.trim().toLowerCase() === field.toLowerCase()
+                      (spec) => spec.key.trim().toLowerCase() === field.toLowerCase(),
                     )}
                     onClick={() => addSuggestedSpecification(field)}
                   >
@@ -1577,20 +989,17 @@ export function ListingForm({ heading, onSave }: {
                   <Input
                     placeholder="Specification name"
                     value={spec.key}
-                    onChange={(e) =>
-                      updateSpecification(index, "key", e.target.value)
-                    }
+                    onChange={(e) => updateSpecification(index, "key", e.target.value)}
                   />
                   <Input
                     placeholder="Value"
                     value={spec.value}
-                    onChange={(e) =>
-                      updateSpecification(index, "value", e.target.value)
-                    }
+                    onChange={(e) => updateSpecification(index, "value", e.target.value)}
                   />
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label="Remove specification"
                     onClick={() => removeSpecification(index)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -1623,7 +1032,7 @@ export function ListingForm({ heading, onSave }: {
                     className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-secondary text-sm"
                   >
                     {tag}
-                    <button onClick={() => removeTag(tag)}>
+                    <button aria-label={`Remove tag ${tag}`} onClick={() => removeTag(tag)}>
                       <X className="h-3 w-3" />
                     </button>
                   </span>
@@ -1645,9 +1054,7 @@ export function ListingForm({ heading, onSave }: {
                   Add
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">
-                {tags.length}/10 tags
-              </p>
+              <p className="text-xs text-muted-foreground mt-2">{tags.length}/10 tags</p>
             </CardContent>
           </Card>
         </div>
@@ -1661,16 +1068,16 @@ export function ListingForm({ heading, onSave }: {
             <CardContent className="space-y-4">
               <div className="rounded-lg bg-muted p-4">
                 <p className="text-sm text-muted-foreground">
-                  Your listing will be reviewed before going live. Make sure all
-                  information is accurate.
+                  Your listing will be reviewed before going live. Make sure all information is
+                  accurate.
                 </p>
               </div>
 
               {Object.keys(errors).length > 0 && (
                 <div className="rounded-lg bg-destructive/10 p-4 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 text-destructive mt-0.5" />
-                  <p className="text-sm text-destructive">
-                    Please fix the errors above before publishing
+                  <p role="alert" className="text-sm text-destructive">
+                    {Object.values(errors).join(" ")}
                   </p>
                 </div>
               )}
@@ -1681,12 +1088,12 @@ export function ListingForm({ heading, onSave }: {
                 className="w-full"
                 size="lg"
                 onClick={() => handleSubmit(false)}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadingImages || !categories}
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Publishing...
+                    Saving...
                   </>
                 ) : (
                   "Publish Listing"
@@ -1697,7 +1104,7 @@ export function ListingForm({ heading, onSave }: {
                 variant="outline"
                 className="w-full"
                 onClick={() => handleSubmit(true)}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadingImages || !categories}
               >
                 Save as Draft
               </Button>

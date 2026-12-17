@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
@@ -12,7 +13,7 @@ import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
 import { toast } from "sonner";
-import { canManageListings } from "@/lib/roles";
+import { canManageCatalog, canManageListings } from "@/lib/roles";
 
 export default function CreateListingPage() {
   const access = useAccountAccess();
@@ -30,17 +31,25 @@ export default function CreateListingPage() {
 
 function CreateListingContent({ user }: { user: AccountUser }) {
   const router = useRouter();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const vendorProfile = useQuery(
     api.vendors.getMyVendorProfile,
-    user?._id && !user.isBanned ? {} : "skip"
+    user?._id && !user.isBanned ? {} : "skip",
   );
-  const hasListingAccess = canManageListings(
-    user?.role,
-    vendorProfile?.status ?? null
+  const storefront = useQuery(
+    api.platform.getStorefront,
+    canManageCatalog(user.role) ? {} : "skip",
   );
+  const hasListingAccess = canManageListings(user?.role, vendorProfile?.status ?? null);
   const createProduct = useMutation(api.products.createProduct);
   // Listing access depends on the vendor profile, so wait for it before deciding.
-  if (vendorProfile === undefined) {
+  if (vendorProfile === undefined || (canManageCatalog(user.role) && storefront === undefined)) {
     return (
       <div className="container space-y-6 py-6">
         <Skeleton className="h-8 w-48" />
@@ -64,12 +73,23 @@ function CreateListingContent({ user }: { user: AccountUser }) {
     );
   }
 
+  if (canManageCatalog(user.role) && !storefront?.isConfigured) {
+    return (
+      <p className="container py-6">
+        Configure the company storefront before creating official listings.
+      </p>
+    );
+  }
+
   return (
     <ListingForm
       heading="Create a New Listing"
       onSave={async (payload) => {
         const productId = await createProduct(payload);
-        toast.success(payload.status === "draft" ? "Listing saved as draft" : "Listing submitted for review");
+        if (!mounted.current) return;
+        toast.success(
+          payload.status === "draft" ? "Listing saved as draft" : "Listing submitted for review",
+        );
         router.push(ROUTES.PRODUCT(productId));
       }}
     />
