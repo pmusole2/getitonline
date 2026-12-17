@@ -15,7 +15,7 @@ import {
   isVariantValueAvailable,
   validateVariantDraft,
   type VariantCombination,
-} from './productVariantDomain';
+} from '@gettitonline/shared';
 
 const existing: VariantCombination = {
   id: 'stored-red-m',

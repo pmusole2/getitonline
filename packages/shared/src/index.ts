@@ -69,3 +69,4 @@ export const RESOLUTION_TYPE_DISPLAY_NAMES = {
   no_refund: "No Refund",
   mutual_agreement: "Mutual Agreement",
 } as const;
+export * from "./productVariantDomain";

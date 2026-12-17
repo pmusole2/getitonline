@@ -58,9 +58,9 @@ export function validateProductImageFiles<T extends ProductImageFileLike>(
   return { acceptedFiles, errors };
 }
 
-export async function validateProductImageDimensions(
+export async function inspectProductImage(
   file: File
-): Promise<string | null> {
+): Promise<string | { width: number; height: number }> {
   const objectUrl = URL.createObjectURL(file);
 
   try {
@@ -81,7 +81,7 @@ export async function validateProductImageDimensions(
       return `${file.name}: must be at least ${MIN_PRODUCT_IMAGE_WIDTH}x${MIN_PRODUCT_IMAGE_HEIGHT}px.`;
     }
 
-    return null;
+    return dimensions;
   } catch {
     return `${file.name}: could not be inspected.`;
   } finally {
