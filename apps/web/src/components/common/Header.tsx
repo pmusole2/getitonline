@@ -88,6 +88,7 @@ export function Header() {
   const navigation = [
     { name: "Home", href: ROUTES.HOME },
     { name: "Browse", href: ROUTES.BROWSE },
+    { name: "Stores", href: ROUTES.STORES },
     ...(isSignedIn && canAccessSell ? [{ name: "Sell", href: ROUTES.SELL }] : []),
   ];
 

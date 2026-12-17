@@ -5,7 +5,7 @@ const footerLinks = {
   marketplace: [
     { name: "Browse", href: ROUTES.BROWSE },
     { name: "Categories", href: ROUTES.BROWSE },
-    { name: "Our Store", href: ROUTES.BROWSE },
+    { name: "Stores", href: ROUTES.STORES },
   ],
   support: [
     { name: "Help Center", href: HELP_CENTER_URL },

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { ROUTES } from "@/lib/constants";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../../../../convex/_generated/api";
 import { Id } from "../../../../../../../convex/_generated/dataModel";
@@ -80,11 +82,8 @@ export default function AdminUsersPage() {
 }
 
 function AdminUsersPageContent({ user }: { user: AccountUser }) {
-  const [companyDisplayName, setCompanyDisplayName] = useState("Gettitonline");
-  const [selectedCompanySellerId, setSelectedCompanySellerId] = useState("");
   const [roleDrafts, setRoleDrafts] = useState<Record<string, UserRole>>({});
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
-  const [savingStorefront, setSavingStorefront] = useState(false);
 
   const usersResult = useQuery(
     api.users.getAllUsers,
@@ -97,9 +96,6 @@ function AdminUsersPageContent({ user }: { user: AccountUser }) {
 
   const updateUserRole = useMutation(api.users.updateUserRole);
   const toggleUserBan = useMutation(api.users.toggleUserBan);
-  const updatePlatformSettings = useMutation(
-    api.platform.updatePlatformSettings,
-  );
   const freezeWallet = useMutation(api.wallet.freezeWallet);
   const unfreezeWallet = useMutation(api.wallet.unfreezeWallet);
 
@@ -131,15 +127,6 @@ function AdminUsersPageContent({ user }: { user: AccountUser }) {
     [users],
   );
 
-  useEffect(() => {
-    if (!platformSettings) {
-      return;
-    }
-
-    setCompanyDisplayName(platformSettings.companyDisplayName);
-    setSelectedCompanySellerId(platformSettings.companySellerUserId ?? "");
-  }, [platformSettings]);
-
   if (usersResult === undefined || platformSettings === undefined) {
     return (
       <div className="space-y-6">
@@ -149,31 +136,6 @@ function AdminUsersPageContent({ user }: { user: AccountUser }) {
       </div>
     );
   }
-
-  const handleSaveStorefront = async () => {
-    if (!selectedCompanySellerId) {
-      toast.error("Select a company seller account first");
-      return;
-    }
-
-    setSavingStorefront(true);
-
-    try {
-      await updatePlatformSettings({
-        adminId: user._id,
-        companySellerUserId: selectedCompanySellerId as Id<"users">,
-        companyDisplayName: companyDisplayName.trim() || "Gettitonline",
-      });
-
-      toast.success("Storefront updated.");
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : "Failed to update storefront";
-      toast.error(message);
-    } finally {
-      setSavingStorefront(false);
-    }
-  };
 
   const handleRoleSave = async (
     targetUserId: string,
@@ -271,62 +233,12 @@ function AdminUsersPageContent({ user }: { user: AccountUser }) {
       <div>
         <h1 className="text-3xl font-bold">Users</h1>
         <p className="text-muted-foreground">
-          Manage roles, bans, and the dedicated company seller account.
+          Manage roles and bans.{" "}
+          <Link className="underline" href={ROUTES.ADMIN_VENDOR_APPLICATIONS}>
+            Edit the official storefront in Stores
+          </Link>
         </p>
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Storefront Settings</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="company-display-name">Store Display Name</Label>
-            <Input
-              id="company-display-name"
-              value={companyDisplayName}
-              onChange={(event) => setCompanyDisplayName(event.target.value)}
-              placeholder="Gettitonline"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label>Company Seller Account</Label>
-            <Select
-              value={selectedCompanySellerId || undefined}
-              onValueChange={setSelectedCompanySellerId}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Select an internal user" />
-              </SelectTrigger>
-              <SelectContent>
-                {sortedUsers.map((listedUser) => (
-                  <SelectItem key={listedUser._id} value={listedUser._id}>
-                    {listedUser.firstName} {listedUser.lastName} (
-                    {listedUser.email})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="md:col-span-2 flex items-center justify-between rounded-lg border p-4">
-            <div>
-              <p className="font-medium">
-                Current Storefront: {storefrontSettings.companyDisplayName}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {storefrontSettings.companySeller
-                  ? `${storefrontSettings.companySeller.firstName} ${storefrontSettings.companySeller.lastName} (${storefrontSettings.companySeller.email})`
-                  : "No company seller configured yet"}
-              </p>
-            </div>
-            <Button onClick={handleSaveStorefront} disabled={savingStorefront}>
-              {savingStorefront ? "Saving..." : "Save Storefront"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
 
       <Card>
         <CardHeader>

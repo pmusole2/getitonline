@@ -51,8 +51,12 @@ const PAGES = [
   },
   {
     file: "vendors/page.tsx",
-    queries: ["vendors.getPendingApplications"],
-    success: "Vendor Applications",
+    queries: [
+      "vendors.listVendorStoresForAdmin",
+      "platform.getPlatformSettingsForAdmin",
+      "users.getAllUsers",
+    ],
+    success: "Stores",
   },
 ] as const;
 
@@ -96,7 +100,16 @@ function open(path: string, initial: Props = {}) {
     "promotions.listPromotionBannersForAdmin": [],
     "notifications.listNotificationCampaignsForAdmin": [],
     "categories.getParentCategories": [],
-    "vendors.getPendingApplications": [],
+    "vendors.listVendorStoresForAdmin": {
+      items: [],
+      counts: {
+        all: 0,
+        pending: 0,
+        approved: 0,
+        changes_requested: 0,
+        suspended: 0,
+      },
+    },
     "notifications.getUnreadCount": 0,
   };
   const harness = createHarness({
