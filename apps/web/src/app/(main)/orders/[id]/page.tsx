@@ -908,6 +908,10 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
             </CardContent>
           </Card>
 
+          {isBuyer && order._id === orderId && (
+            <OrderDisputeLink orderId={order._id} status={order.status} />
+          )}
+
           {/* Escrow Info */}
           {isBuyer &&
             ["paid", "processing", "shipped", "delivered"].includes(
@@ -954,5 +958,32 @@ function OrderDetailSkeleton() {
         </div>
       </div>
     </div>
+  );
+}
+
+function OrderDisputeLink({
+  orderId,
+  status,
+}: {
+  orderId: Id<"orders">;
+  status: string;
+}) {
+  const dispute = useQuery(api.disputes.getDisputeByOrder, { orderId });
+  if (
+    dispute === undefined ||
+    (!dispute && !["shipped", "delivered"].includes(status))
+  ) {
+    return null;
+  }
+  return (
+    <Button asChild variant="outline" className="w-full">
+      <Link
+        href={
+          dispute ? ROUTES.DISPUTE(dispute._id) : ROUTES.NEW_DISPUTE(orderId)
+        }
+      >
+        {dispute ? "View dispute" : "Open dispute"}
+      </Link>
+    </Button>
   );
 }

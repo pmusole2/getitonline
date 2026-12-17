@@ -32,7 +32,7 @@ test("every notification type uses only known destinations, including when IDs a
     order_status_update: [order],
     delivery_update: [order],
     return_update: [order],
-    dispute_update: [order],
+    dispute_update: ["/disputes/d"],
     new_message: ["/messages/c"],
     new_review: [order],
     product_sold: [order],
@@ -61,11 +61,16 @@ test("every notification type uses only known destinations, including when IDs a
     assert.equal(notificationTarget({ type, data }), expected[type][0], type);
     assert.equal(notificationTarget({ type }), expected[type][1], type);
   }
-  for (const type of ["new_message", "dispute_update"] as const)
+  for (const type of ["new_message", "dispute_update"] as const) {
     assert.equal(
       notificationTarget({ type, data: { disputeId: "d" } }),
-      undefined,
+      "/disputes/d",
     );
+    assert.equal(
+      notificationTarget({ type, data: { disputeId: "../admin", orderId: "o" } }),
+      order,
+    );
+  }
   for (const productId of ["../admin", "https://invalid.test", "a?b", 42, {}])
     assert.equal(
       notificationTarget({

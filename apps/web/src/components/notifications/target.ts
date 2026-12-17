@@ -14,6 +14,8 @@ export function notificationTarget({
   type,
   data,
 }: Pick<Notification, "type" | "data">): string | undefined {
+  const disputeId = id(data?.disputeId);
+  const dispute = disputeId && ROUTES.DISPUTE(disputeId);
   const orderId = id(data?.orderId);
   const productId = id(data?.productId);
   const conversationId = id(data?.conversationId);
@@ -25,10 +27,11 @@ export function notificationTarget({
     case "order_status_update":
     case "delivery_update":
     case "return_update":
-    case "dispute_update":
       return order;
+    case "dispute_update":
+      return dispute ?? order;
     case "new_message":
-      return chat ?? order;
+      return chat ?? dispute ?? order;
     case "new_review":
     case "product_sold":
       return order ?? product;
