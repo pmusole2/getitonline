@@ -1,5 +1,7 @@
 "use client";
 
+import { Reviews } from "@/components/product/ProductInformation";
+import { useAccountAccess } from "@/hooks/useAccountAccess";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "convex/react";
@@ -19,9 +21,10 @@ export default function SellerStorefrontPage() {
   const storefront = useQuery(api.vendors.getVendorStorefront, {
     sellerId,
   });
-  const reviews = useQuery(api.reviews.getSellerReviews, { sellerId });
-
-  if (storefront === undefined || reviews === undefined) {
+  const { status, user } = useAccountAccess();
+  const admin =
+    status === "ready" && user?.role === "admin" ? user._id : undefined;
+  if (storefront === undefined) {
     return (
       <div className="container space-y-6 py-6">
         <Skeleton className="h-56 w-full" />
@@ -69,11 +72,17 @@ export default function SellerStorefrontPage() {
           <div className="flex-1">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-3xl font-bold">{storefront.displayName}</h1>
-              <Badge variant={storefront.isCompanyStore ? "default" : "secondary"}>
-                {storefront.isCompanyStore ? "Official Store" : "Approved Vendor"}
+              <Badge
+                variant={storefront.isCompanyStore ? "default" : "secondary"}
+              >
+                {storefront.isCompanyStore
+                  ? "Official Store"
+                  : "Approved Vendor"}
               </Badge>
             </div>
-            <p className="mt-2 text-muted-foreground">{storefront.description}</p>
+            <p className="mt-2 text-muted-foreground">
+              {storefront.description}
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -85,7 +94,7 @@ export default function SellerStorefrontPage() {
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="rounded-lg border p-4">
-              <p className="text-2xl font-bold">{storefront.totalSales}</p>
+              <p className="text-2xl font-bold">{storefront.totalSales ?? 0}</p>
               <p className="text-sm text-muted-foreground">Total sales</p>
             </div>
             <div className="rounded-lg border p-4">
@@ -93,45 +102,14 @@ export default function SellerStorefrontPage() {
                 {storefront.rating?.toFixed(1) || "N/A"}
               </p>
               <p className="text-sm text-muted-foreground">
-                {reviews.length} ratings & reviews
+                Seller rating out of 5
               </p>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Ratings & Reviews</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {reviews.length > 0 ? (
-            reviews.map((review) => (
-              <div key={review._id} className="rounded-lg border p-4">
-                <div className="flex items-center justify-between gap-4">
-                  <p className="font-medium">
-                    {review.reviewer
-                      ? `${review.reviewer.firstName} ${review.reviewer.lastName}`
-                      : "Anonymous"}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {review.rating}/5
-                  </p>
-                </div>
-                {review.comment ? (
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {review.comment}
-                  </p>
-                ) : null}
-              </div>
-            ))
-          ) : (
-            <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-              No reviews yet.
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <Reviews key={sellerId + ":" + admin} sellerId={sellerId} admin={admin} />
     </div>
   );
 }

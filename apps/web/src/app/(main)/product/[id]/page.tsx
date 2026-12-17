@@ -49,22 +49,42 @@ import {
   Package,
 } from "lucide-react";
 import { ROUTES, CONDITION_DISPLAY_NAMES } from "@/lib/constants";
-import { createCartCustomizationKey, formatZMW } from "@gettitonline/shared";
+import {
+  createCartCustomizationKey,
+  formatZMW,
+  resolveAccountAccess,
+  resolveExactVariant,
+  isVariantValueAvailable,
+  resolveVariantPreviewImages,
+} from "@gettitonline/shared";
 import { useAuth } from "@/hooks/useAuth";
 import { useBehaviorEventSubject } from "@/hooks/useBehaviorEventSubject";
 import { toast } from "sonner";
+import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { ContactSeller } from "@/components/messages/ContactSeller";
 import { ProductGrid } from "@/components/product/ProductGrid";
 import { formatDistanceToNow } from "date-fns";
 import { useGuestCart } from "@/providers/GuestCartProvider";
-import { canManageCatalog } from "@/lib/roles";
+import {
+  DeliveryEstimate,
+  Reviews,
+} from "@/components/product/ProductInformation";
+import { canManageCatalog, isStaffRole } from "@/lib/roles";
 
 export default function ProductDetailPage() {
-  const params = useParams();
+  const productId = useParams().id as Id<"products">;
+  return <ProductDetail key={productId} productId={productId} />;
+}
+
+function ProductDetail({ productId }: { productId: Id<"products"> }) {
   const router = useRouter();
-  const productId = params.id as Id<"products">;
   const auth = useAuth();
-  const { user, isSignedIn } = auth;
+  const access = resolveAccountAccess(auth);
+  const user = access === "ready" ? auth.user : null;
+  const canShop = access === "signed-out" || !!user;
+  const canViewProductStats = (sellerId: string) =>
+    !!user && (user._id === sellerId || isStaffRole(user.role));
+  const [extras, setExtras] = useState<string[]>([]);
   const behaviorSubject = useBehaviorEventSubject(auth);
   const currentBehaviorSubject = useRef(behaviorSubject);
   currentBehaviorSubject.current = behaviorSubject;
@@ -115,6 +135,11 @@ export default function ProductDetailPage() {
   );
   const variantAttributes = useMemo(() => {
     if (!product) return [];
+    if (!variantCombinations.length)
+      return (product.variants ?? []).map(({ name, options }) => ({
+        name,
+        values: options.map((o) => o.value),
+      }));
     if (product.variantAttributes?.length) return product.variantAttributes;
 
     const attributes = new Map<string, Set<string>>();
@@ -131,27 +156,39 @@ export default function ProductDetailPage() {
       values: Array.from(values),
     }));
   }, [product, variantCombinations]);
-  const selectedVariant = useMemo(() => {
-    const selectedNames = Object.keys(selectedAttributes);
-    if (
-      !variantCombinations.length ||
-      selectedNames.length !== variantAttributes.length
-    ) {
-      return null;
-    }
-
-    return (
-      variantCombinations.find((combination) =>
-        variantAttributes.every((attribute) =>
-          combination.attributes.some(
-            (candidate) =>
-              candidate.name === attribute.name &&
-              candidate.value === selectedAttributes[attribute.name],
-          ),
-        ),
-      ) ?? null
-    );
-  }, [selectedAttributes, variantAttributes, variantCombinations]);
+  const variants = {
+    combinations: variantCombinations,
+    attributes: variantAttributes,
+    selection: selectedAttributes,
+  };
+  const selectedVariant = resolveExactVariant(
+    variantCombinations,
+    variantAttributes,
+    selectedAttributes,
+  );
+  const legacyOptions = variantCombinations.length
+    ? []
+    : (product?.variants ?? []).flatMap(({ name, options }) => {
+        const option = options.find(
+          (o) => o.value === selectedAttributes[name],
+        );
+        return option ? [{ ...option, groupName: name }] : [];
+      });
+  const selectedVariantOptions = legacyOptions.map(
+    ({ groupName: name, value, sku, priceDelta }) => ({
+      name,
+      value,
+      ...(sku ? { sku } : {}),
+      ...(priceDelta !== undefined ? { priceDelta } : {}),
+    }),
+  );
+  const selectedAddOns = (product?.addOns ?? [])
+    .filter((a) => a.isRequired || extras.includes(a.name))
+    .map(({ name, price, description }) => ({
+      name,
+      price,
+      ...(description ? { description } : {}),
+    }));
   const selectedVariantSnapshot = selectedVariant
     ? {
         variantId: selectedVariant.id,
@@ -161,23 +198,32 @@ export default function ProductDetailPage() {
         image: selectedVariant.primaryImage,
       }
     : undefined;
-  const selectedStock = selectedVariant
-    ? selectedVariant.stock
-    : (product?.quantity ?? 0);
-  const displayPrice = selectedVariant?.price ?? product?.price ?? 0;
-  const images = selectedVariant
-    ? [
-        selectedVariant.primaryImage,
-        ...(selectedVariant.galleryImages ?? []),
-        ...(product?.images ?? []),
-      ].filter((image): image is string => Boolean(image))
-    : product?.images?.length
-      ? product.images
-      : ["/placeholder.png"];
+  const selectedStock = Math.min(
+    product?.quantity ?? 0,
+    selectedVariant?.stock ?? Infinity,
+    ...legacyOptions.map((o) => o.quantity ?? Infinity),
+  );
+  const needsOptions = variantCombinations.length
+    ? !selectedVariant
+    : legacyOptions.length !== variantAttributes.length;
+  const displayPrice = Math.max(
+    0,
+    Math.round(
+      100 *
+        ((selectedVariant?.price ?? product?.price ?? 0) +
+          legacyOptions.reduce((sum, o) => sum + (o.priceDelta ?? 0), 0) +
+          selectedAddOns.reduce((sum, a) => sum + a.price, 0)),
+    ) / 100,
+  );
+  const previews = resolveVariantPreviewImages({
+    ...variants,
+    baseImages: product?.images ?? [],
+  });
+  const images = previews.length ? previews : ["/placeholder.png"];
 
   useEffect(() => {
     setSelectedImage(0);
-  }, [selectedVariant?.id, product?._id]);
+  }, [selectedAttributes, product?._id]);
 
   useEffect(() => {
     setQuantity((current) =>
@@ -236,7 +282,7 @@ export default function ProductDetailPage() {
   ]);
 
   const handleFavoriteClick = async () => {
-    if (!isSignedIn || !user || !product) {
+    if (!user || !product) {
       toast.error("Please sign in to save favorites");
       return;
     }
@@ -256,15 +302,13 @@ export default function ProductDetailPage() {
       return false;
     }
 
-    if (variantCombinations.length > 0 && !selectedVariantSnapshot) {
+    if (needsOptions) {
       toast.error("Please select product options");
       return false;
     }
 
-    if (
-      selectedVariant &&
-      (selectedVariant.status !== "active" || selectedVariant.stock <= 0)
-    ) {
+    if (!canShop) return false;
+    if (quantity > selectedStock) {
       toast.error("Selected variant is out of stock");
       return false;
     }
@@ -278,32 +322,21 @@ export default function ProductDetailPage() {
       (s) => s.name === selectedShipping,
     ) || { name: "Standard", price: 0 };
 
+    const item = {
+      productId: product._id,
+      quantity,
+      selectedShipping: { name: shipping.name, price: shipping.price },
+      selectedVariant: selectedVariantSnapshot,
+      selectedVariantOptions,
+      selectedAddOns,
+    };
     try {
-      if (isSignedIn && user) {
-        await addToCart({
-          productId: product._id,
-          quantity,
-          selectedShipping: {
-            name: shipping.name,
-            price: shipping.price,
-          },
-          selectedVariant: selectedVariantSnapshot,
-        });
+      if (user) {
+        await addToCart(item);
       } else {
-        const customizationKey = createCartCustomizationKey({
-          productId: product._id,
-          selectedVariant: selectedVariantSnapshot,
-        });
-
         addGuestCartItem({
-          productId: product._id,
-          quantity,
-          selectedShipping: {
-            name: shipping.name,
-            price: shipping.price,
-          },
-          selectedVariant: selectedVariantSnapshot,
-          customizationKey,
+          ...item,
+          customizationKey: createCartCustomizationKey(item),
           product: {
             _id: product._id,
             sellerId: product.sellerId,
@@ -365,12 +398,11 @@ export default function ProductDetailPage() {
           100,
       )
     : 0;
-  const isVariantProduct = variantCombinations.length > 0;
+
   const selectedSku = selectedVariant?.sku ?? product.sku;
-  const stockLabel =
-    isVariantProduct && !selectedVariant
-      ? "Select options"
-      : `${selectedStock} available`;
+  const stockLabel = needsOptions
+    ? "Select options"
+    : `${selectedStock} available`;
   const sellerDisplayName =
     product.seller?.displayName || product.seller?.firstName || "Gettitonline";
   const warrantySummary = product.warranty
@@ -386,25 +418,15 @@ export default function ProductDetailPage() {
         .filter(Boolean)
         .join(" • ")
     : undefined;
-  const canSelectVariantValue = (attributeName: string, value: string) => {
-    if (!isVariantProduct) return true;
-
-    const nextSelection = { ...selectedAttributes, [attributeName]: value };
-    return variantCombinations.some(
-      (combination) =>
-        combination.status === "active" &&
-        combination.stock > 0 &&
-        variantAttributes.every((attribute) => {
-          const selectedValue = nextSelection[attribute.name];
-          if (!selectedValue) return true;
-          return combination.attributes.some(
-            (candidate) =>
-              candidate.name === attribute.name &&
-              candidate.value === selectedValue,
-          );
-        }),
-    );
-  };
+  const canSelectVariantValue = (attributeName: string, value: string) =>
+    variantCombinations.length
+      ? isVariantValueAvailable({ ...variants, attributeName, value })
+      : (product.variants
+          ?.find((v) => v.name === attributeName)
+          ?.options.find((o) => o.value === value)?.quantity ??
+          product.quantity) > 0;
+  const dimensions = (d: typeof product.dimensions) =>
+    d && [d.lengthCm, d.widthCm, d.heightCm].join(" × ") + " cm";
   const productDetailRows = [
     product.brand ? { label: "Brand", value: product.brand } : null,
     product.classification
@@ -425,6 +447,23 @@ export default function ProductDetailPage() {
         }
       : null,
     { label: "Stock", value: stockLabel },
+    { label: "Dimensions (L × W × H)", value: dimensions(product.dimensions) },
+    {
+      label: "Package dimensions",
+      value: dimensions(product.packageDimensions),
+    },
+    {
+      label: "Weight",
+      value: product.weightKg != null ? product.weightKg + " kg" : undefined,
+    },
+    {
+      label: "Package weight",
+      value:
+        product.packageWeightKg != null
+          ? product.packageWeightKg + " kg"
+          : undefined,
+    },
+    { label: "Warranty terms", value: product.warranty?.terms },
     warrantySummary ? { label: "Warranty", value: warrantySummary } : null,
     ...(product.specifications ?? []).map((spec) => ({
       label: spec.key,
@@ -435,7 +474,7 @@ export default function ProductDetailPage() {
   );
 
   return (
-    <div className="container py-6">
+    <div className="container py-6 [overflow-wrap:anywhere]">
       {/* Breadcrumb */}
       <Breadcrumb className="mb-6">
         <BreadcrumbList>
@@ -455,7 +494,7 @@ export default function ProductDetailPage() {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <div className="grid gap-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         {/* Image Gallery */}
         <div>
           <div className="relative aspect-square overflow-hidden rounded-lg bg-muted">
@@ -572,6 +611,7 @@ export default function ProductDetailPage() {
                 <Button
                   variant="outline"
                   size="icon"
+                  aria-label={isFavorited ? "Saved" : "Save"}
                   onClick={handleFavoriteClick}
                 >
                   <Heart
@@ -607,10 +647,12 @@ export default function ProductDetailPage() {
                 {product.location.city}, {product.location.province}
               </span>
             )}
-            <span className="flex items-center gap-1">
-              <Eye className="h-4 w-4" />
-              {product.views || 0} views
-            </span>
+            {canViewProductStats(product.sellerId) && (
+              <span className="flex items-center gap-1">
+                <Eye className="h-4 w-4" />
+                {product.views || 0} views
+              </span>
+            )}
             <span className="flex items-center gap-1">
               <Clock className="h-4 w-4" />
               {formatDistanceToNow(product.createdAt, { addSuffix: true })}
@@ -659,7 +701,7 @@ export default function ProductDetailPage() {
                     </div>
                   </div>
                 ))}
-                {isVariantProduct && !selectedVariant && (
+                {needsOptions && (
                   <p className="text-sm text-muted-foreground">
                     Select all product options to confirm price and
                     availability.
@@ -668,6 +710,50 @@ export default function ProductDetailPage() {
               </div>
             )}
 
+            {!!product.addOns?.length && (
+              <fieldset className="space-y-2">
+                <legend className="font-medium">Add-ons</legend>
+                {product.addOns.map(
+                  ({ name, description, isRequired, price }) => (
+                    <label
+                      key={name}
+                      className="flex items-start gap-3 rounded-lg border p-3 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-1 accent-primary"
+                        disabled={isRequired}
+                        checked={isRequired || extras.includes(name)}
+                        onChange={() =>
+                          setExtras((current) =>
+                            current.includes(name)
+                              ? current.filter((n) => n !== name)
+                              : [...current, name],
+                          )
+                        }
+                      />
+                      <span className="min-w-0 flex-1">
+                        {name}
+                        {isRequired && " • Required"}
+                        {description && (
+                          <span className="block text-muted-foreground">
+                            {description}
+                          </span>
+                        )}
+                      </span>
+                      <span>+{formatZMW(price)}</span>
+                    </label>
+                  ),
+                )}
+                <p aria-live="polite">
+                  Subtotal ({quantity}){" "}
+                  <strong>{formatZMW(displayPrice * quantity)}</strong>
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Delivery and platform fee calculated at checkout.
+                </p>
+              </fieldset>
+            )}
             {/* Quantity */}
             <div>
               <label className="text-sm font-medium">Quantity</label>
@@ -687,10 +773,7 @@ export default function ProductDetailPage() {
                   onClick={() =>
                     setQuantity(Math.min(selectedStock || 1, quantity + 1))
                   }
-                  disabled={
-                    quantity >= (selectedStock || 1) ||
-                    (isVariantProduct && !selectedVariant)
-                  }
+                  disabled={quantity >= (selectedStock || 1) || needsOptions}
                 >
                   +
                 </Button>
@@ -739,16 +822,26 @@ export default function ProductDetailPage() {
             )}
           </div>
 
+          {(access === "recovery" || access === "unavailable") && (
+            <AccountAccessNotice
+              access={{
+                status: access,
+                user: null,
+                retry: auth.retrySync,
+                signOut: auth.signOut,
+              }}
+              heading="Shopping unavailable"
+              signInMessage="Please sign in to continue."
+            />
+          )}
           {/* Action Buttons */}
           {!isOwnProduct ? (
-            <div className="mt-6 flex gap-3">
+            <div className="mt-6 flex flex-wrap gap-3">
               <Button
                 size="lg"
                 className="flex-1 gap-2"
                 onClick={() => void handleAddToCart()}
-                disabled={
-                  selectedStock <= 0 || (isVariantProduct && !selectedVariant)
-                }
+                disabled={!canShop || quantity > selectedStock || needsOptions}
               >
                 <ShoppingCart className="h-5 w-5" />
                 Add to Cart
@@ -758,9 +851,7 @@ export default function ProductDetailPage() {
                 variant="secondary"
                 className="flex-1"
                 onClick={handleBuyNow}
-                disabled={
-                  selectedStock <= 0 || (isVariantProduct && !selectedVariant)
-                }
+                disabled={!canShop || quantity > selectedStock || needsOptions}
               >
                 Buy Now
               </Button>
@@ -774,17 +865,22 @@ export default function ProductDetailPage() {
             </Card>
           )}
 
+          <DeliveryEstimate
+            city={user?.address?.city ?? product.location?.city}
+            province={user?.address?.province ?? product.location?.province}
+            subtotal={product.price}
+            weightKg={product.weightKg}
+          />
           {/* Escrow Info */}
           <Card className="mt-6 bg-green-50 dark:bg-green-950/20">
             <CardContent className="flex items-start gap-3 p-4">
               <Shield className="h-5 w-5 shrink-0 text-green-600" />
               <div>
                 <p className="font-medium text-green-800 dark:text-green-400">
-                  Protected by Escrow
+                  Secure Escrow Payment
                 </p>
                 <p className="text-sm text-green-700 dark:text-green-500">
-                  Your payment is held securely until you confirm receipt of
-                  your order.
+                  Your payment is protected until you confirm delivery.
                 </p>
               </div>
             </CardContent>
@@ -799,7 +895,7 @@ export default function ProductDetailPage() {
             </CardHeader>
             <CardContent>
               {product.seller ? (
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <Avatar className="h-12 w-12">
                     <AvatarImage src={product.seller.avatar} />
                     <AvatarFallback>
@@ -826,7 +922,12 @@ export default function ProductDetailPage() {
                       </div>
                     )}
                   </div>
-                  <Button variant="outline" size="sm" asChild>
+                  <Button
+                    className="w-full sm:w-auto"
+                    variant="outline"
+                    size="sm"
+                    asChild
+                  >
                     <Link href={ROUTES.SELLER(product.seller._id)}>
                       Visit Store
                     </Link>
@@ -836,7 +937,10 @@ export default function ProductDetailPage() {
                 <Skeleton className="h-12 w-full" />
               )}
               {!isOwnProduct && (
-                <ContactSeller key={`${user?._id}:${product._id}`} productId={product._id} />
+                <ContactSeller
+                  key={`${user?._id}:${product._id}`}
+                  productId={product._id}
+                />
               )}
             </CardContent>
           </Card>
@@ -844,7 +948,7 @@ export default function ProductDetailPage() {
       </div>
 
       {/* Description & Product Details */}
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
+      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Description */}
         <Card>
           <CardHeader>
@@ -900,6 +1004,7 @@ export default function ProductDetailPage() {
         </DialogContent>
       </Dialog>
 
+      <Reviews productId={product._id} />
       {/* Similar Products */}
       {similarProducts &&
         similarProducts.items &&
@@ -907,9 +1012,13 @@ export default function ProductDetailPage() {
           <div className="mt-12">
             <h2 className="mb-6 text-2xl font-bold">Similar Products</h2>
             <ProductGrid
-              products={similarProducts.items.filter(
-                (p) => p._id !== product._id,
-              )}
+              products={similarProducts.items
+                .filter((p) => p._id !== product._id)
+                .map((p) =>
+                  canViewProductStats(p.sellerId)
+                    ? p
+                    : { ...p, views: undefined },
+                )}
               columns={4}
             />
           </div>
