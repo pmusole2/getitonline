@@ -277,6 +277,7 @@ function RecordsTable<T extends RecordItem>({
   columns: ColumnDef<T>[];
   summary: (rows: T[]) => Record<string, number | string>;
 }) {
+  "use no memo"; // TanStack Table v8 exposes mutable table state through stable functions.
   const params = useSearchParams();
   function selected(name: string, options?: Counts) {
     const value = params.get(name);
@@ -295,6 +296,7 @@ function RecordsTable<T extends RecordItem>({
       ),
     [items, status, type, q],
   );
+  // eslint-disable-next-line react-hooks/incompatible-library -- v8 stays local to this uncompiled component.
   const table = useReactTable({
     data,
     columns,
@@ -356,7 +358,7 @@ function RecordsTable<T extends RecordItem>({
       ) : (
         <>
           <div className="rounded-lg border bg-card">
-            <Table aria-label={title}>
+            <Table aria-label={title} className="text-card-foreground">
               <TableHeader>
                 <TableRow>
                   {table.getFlatHeaders().map(({ id, column }) => {
