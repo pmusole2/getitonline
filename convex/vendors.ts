@@ -177,7 +177,6 @@ export const getVendorStorefront = query({
       slug: vendorProfile.slug,
       socialLinks: vendorProfile.socialLinks,
       status: vendorProfile.status,
-      reviewNotes: vendorProfile.reviewNotes,
       isCompanyStore: false,
       rating: seller.rating,
       totalSales: seller.totalSales,

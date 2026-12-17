@@ -1111,6 +1111,17 @@ test('a guest sees an approved vendor storefront but not a pending one', async (
   assert.equal(await storefront(createCtx(db, null), { sellerId: 'users|pending' }), null);
 });
 
+test('store review notes stay on the owner profile and out of the guest storefront', async () => {
+  const reviewNotes = 'Internal approval note';
+  const db = listingDb({ vendorProfiles: [{ ...vendorProfileFor(seller._id, 'approved'), reviewNotes }] });
+  const store = await storefront(createCtx(db, null), { sellerId: seller._id });
+
+  assert.equal((await myVendorProfile(createCtx(db, 'clerk_seller'), {}))?.reviewNotes, reviewNotes);
+  assert.ok(store);
+  assert.equal('reviewNotes' in store, false);
+  assert.equal(JSON.stringify(store).includes(reviewNotes), false);
+});
+
 test('an outsider passing the pending vendor ID cannot see that pending storefront', async () => {
   const db = listingDb();
 
