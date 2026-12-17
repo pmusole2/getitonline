@@ -21,18 +21,7 @@ export interface CheckoutProof {
 }
 export type CheckoutOutcome = 'unknown' | 'pending' | 'review' | 'completed' | 'failed';
 
-// Matches the frozen collection producer's normalizePhone/isValidPhone contract: trim only, then test.
-// Keep this local boundary in parity tests; the private provider transport is not an app dependency.
-export function checkoutPayerPhoneValid(phone: string | undefined): boolean {
-  return typeof phone === 'string' && /^[0-9+][0-9+ ]{4,31}$/.test(phone.trim());
-}
-
-export function checkoutPoints(text: string): number | null {
-  if (text === '') return 0;
-  if (!/^\d+$/.test(text)) return null;
-  const value = Number(text);
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
+export { checkoutPayerPhoneValid, checkoutPoints } from '@gettitonline/shared';
 
 // Mirrors the frozen producers' price-free request fingerprint for comparison only. Never sent as actor authority.
 // Keys (including address) are explicitly ordered as stableStringify; tests compare both real producer builders.

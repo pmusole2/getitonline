@@ -15,7 +15,12 @@ import {
   createCtx,
   type Row,
 } from "../../../../tests/support/convexFakeDb";
-import { invokeFakeFunction } from "../../../../tests/support/convexFakeActionCtx";
+import * as checkoutCollection from "../../../../convex/checkoutCollection";
+import * as providerOperations from "../../../../convex/providerOperations";
+import {
+  createFakeActionCtx,
+  invokeFakeFunction,
+} from "../../../../tests/support/convexFakeActionCtx";
 import {
   browserCheckoutStorage,
   type CheckoutStorage,
@@ -51,6 +56,9 @@ const USER = {
 };
 const AVAILABILITY = getFunctionName(api.appConfig.getPaymentAvailability);
 const QUOTE = getFunctionName(api.checkoutQuote.quoteCheckout);
+const COLLECTION = getFunctionName(
+  api.checkoutCollection.initiateCheckoutCollection,
+);
 const PURCHASE = getFunctionName(api.paymentOperations.purchaseWithWallet);
 const STATUS = getFunctionName(api.paymentReconciliation.getStatus);
 const REFRESH = getFunctionName(api.paymentReconciliation.refresh);
@@ -269,6 +277,7 @@ function pageRig(
     ],
     "cart:validateCart": { isValid: true, issues: [] },
     "wallet:getWallet": { balance: 0.3 },
+    "loyalty:getMyLoyaltyAccount": { pointsBalance: 5 },
     "delivery:calculateDeliveryQuote": [],
     "delivery:listDeliveryMethods": [],
     [QUOTE]: { ok: true, quote: canonical },
@@ -479,6 +488,7 @@ function hookRig(
     aliases: { "@/": file("apps/web/src") },
     packages: {
       react: React,
+      "@gettitonline/shared": shared,
       "react/jsx-runtime": jsxRuntime,
       "convex/react": ConvexReact,
     },
@@ -958,7 +968,7 @@ for (const raw of [
   "bad json",
   "{}",
   JSON.stringify({ ...RECORD, quoteKey: "must-not-persist" }),
-  JSON.stringify({ ...RECORD, kind: "checkout_collection" }),
+  JSON.stringify({ ...RECORD, kind: "top_up_collection" }),
 ]) {
   test(`malformed retained record fails closed without overwriting it: ${raw}`, async () => {
     const rig = hookRig({}, raw);
@@ -2427,6 +2437,313 @@ test("failed compensation after access loss retains the returning owner and cann
       "the newer owner's unresolved checkout is untouched",
     );
     assert.equal(rig.calls.filter((call) => call.name === PURCHASE).length, 1);
+  } finally {
+    await rig.mounted.unmount();
+  }
+});
+
+const mobileMoney = { phone: ADDRESS.phone, operator: "mtn" as const };
+const collectionRecord = { ...RECORD, kind: "checkout_collection" };
+const collectionRaw = JSON.stringify(collectionRecord);
+
+test("collection reserves the server discount once across double click, lost response, account switch and reload", async () => {
+  const db = backendFixture();
+  db.tables.loyaltyAccounts.push({
+    _id: "loyaltyAccounts|buyer",
+    userId: "users|buyer",
+    pointsBalance: 10,
+    lifetimeEarned: 10,
+    lifetimeRedeemed: 0,
+    tier: "bronze",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const owner = "buyer/users|buyer";
+  const selectors = {
+    source: "cart" as const,
+    shippingAddress: ADDRESS,
+    loyaltyPoints: 5,
+  };
+  const rig = hookRig({ owner, selectors, mobileMoney, balance: 0 });
+  const quote = await invokeFakeFunction(
+    quoteModule.quoteCheckout,
+    createCtx(db, "buyer"),
+    selectors,
+  );
+  rig.convex.deliver(QUOTE, quote);
+  const response = deferred<void>();
+  const started = deferred<void>();
+  let posts = 0;
+  const action = checkoutCollection.createCheckoutCollectionAction({
+    env: () => ({ LENCO_API_KEY: "sk-test-key-value" }),
+    fetchImpl: async () => {
+      posts++;
+      started.resolve();
+      await response.promise;
+      throw new Error("offline");
+    },
+  });
+  rig.implementations.set(COLLECTION, async (args) => {
+    await invokeFakeFunction(
+      action,
+      createFakeActionCtx({
+        db,
+        subject: "buyer",
+        modules: { checkoutCollection, providerOperations },
+      }),
+      args,
+    );
+    throw new Error("response lost");
+  });
+  let send!: Promise<void>;
+  try {
+    await rig.render();
+    assert.equal(rig.view().quote?.loyaltyCents, 50);
+    await rig.approve();
+    await act(async () => {
+      send = rig.view().submit();
+      void rig.view().submit();
+    });
+    assert.equal(rig.calls.length, 1);
+    await Promise.race([started.promise, send]);
+    assert.equal(posts, 1);
+    const raw = [...rig.storage.values.values()][0];
+    const { requestId } = JSON.parse(raw);
+    assert.deepEqual(JSON.parse(raw), { ...collectionRecord, requestId });
+    assert.equal(db.tables.paymentOperations[0].requestId, requestId);
+    assert.equal(db.tables.loyaltyAccounts[0].pointsBalance, 5);
+    await rig.render({ owner: OWNER });
+    response.resolve();
+    await act(async () => {
+      await send;
+    });
+    assert.equal(rig.view().retained, null);
+    assert.equal(rig.view().error, null);
+    const reopened = hookRig({ owner, storage: rig.storage });
+    try {
+      reopened.implementations.set(STATUS, (args) =>
+        invokeFakeFunction(
+          statusModule.getStatus,
+          createCtx(db, "buyer"),
+          args,
+        ),
+      );
+      await reopened.render();
+      assert.equal(reopened.view().status?.result, "found");
+      await reopened.approve();
+      await reopened.submit();
+      await reopened.refresh();
+      assert.deepEqual(reopened.calls, [
+        { name: STATUS, args: { requestId } },
+        { name: REFRESH, args: { requestId } },
+      ]);
+      assert.equal(reopened.view().canApprove, false);
+    } finally {
+      await reopened.mounted.unmount();
+    }
+  } finally {
+    response.resolve();
+    await rig.mounted.unmount();
+  }
+});
+
+test("review and unproven failure stay held until a verified failure and deliberate new attempt", async () => {
+  const rig = hookRig({ mobileMoney }, collectionRaw);
+  const failed = {
+    ...success(),
+    kind: collectionRecord.kind,
+    status: "failed",
+    providerStatus: "failed",
+  };
+  rig.implementations.set(STATUS, () => failed);
+  try {
+    await rig.render();
+    for (const result of [
+      { result: "review" },
+      { ...failed, accountingApplied: false },
+      { ...failed, reviewNeeded: true },
+      { ...failed, requestId: "checkout_other" },
+      null,
+    ]) {
+      rig.implementations.set(REFRESH, () => result);
+      await rig.refresh();
+      await act(async () => rig.view().retry());
+      assert.equal(rig.view().failed, false);
+      assert.equal(rig.storage.values.get(KEY), collectionRaw);
+      assert.equal(rig.view().canApprove, false);
+    }
+    rig.implementations.set(REFRESH, () => failed);
+    await rig.refresh();
+    assert.equal(rig.view().failed, true);
+    await act(async () => rig.view().retry());
+    assert.equal(rig.storage.values.size, 0);
+    assert.equal(rig.view().canApprove, true);
+    assert.equal(rig.view().canSubmit, false);
+  } finally {
+    await rig.mounted.unmount();
+  }
+});
+
+test("two tabs racing wallet and mobile money leave one durable request without Web Locks", async () => {
+  const storage = memory();
+  const first = hookRig({ storage, mobileMoney });
+  const second = hookRig({ storage });
+  try {
+    await first.render();
+    await second.render();
+    await first.approve();
+    await second.approve();
+    await act(async () => {
+      await Promise.all([first.view().submit(), second.view().submit()]);
+    });
+    const calls = [...first.calls, ...second.calls];
+    assert.equal(calls.length, 1);
+    assert.equal(
+      JSON.parse(storage.values.get(KEY)!).requestId,
+      (calls[0].args as { requestId: string }).requestId,
+    );
+  } finally {
+    await second.mounted.unmount();
+    await first.mounted.unmount();
+  }
+});
+
+test("mobile payment binds provider override and points, rejects invalid input and needs fresh approval after repricing", async () => {
+  const rig = pageRig();
+  const change = async (id: string, value: string) =>
+    act(async () => {
+      Reflect.apply(rig.inputs.get(id)?.onChange as () => void, undefined, [
+        { target: { value } },
+      ]);
+    });
+  const select = async (id: string, value: string) =>
+    act(async () => {
+      Reflect.apply(
+        rig.groups.get(id)?.onValueChange as () => void,
+        undefined,
+        [value],
+      );
+    });
+  const approve = () =>
+    [...rig.nodes].filter(([text]) => text.startsWith("Approve")).at(-1)?.[1];
+  const click = async (button: Props | undefined) =>
+    act(async () => {
+      Reflect.apply(button?.onClick as () => void, undefined, []);
+    });
+  try {
+    await rig.render();
+    await select("Payment method", "mobile");
+    await change("payer", "invalid");
+    await select("Mobile network", "mtn");
+    await rig.render();
+    assert.equal(approve()?.disabled, true);
+    await change("payer", "0500000000");
+    assert.equal(rig.groups.get("Mobile network")?.value, "zamtel");
+    for (const value of ["6", "1.5"]) {
+      await change("loyalty", value);
+      await rig.render();
+      assert.equal(approve()?.disabled, true);
+    }
+    await change("loyalty", "2");
+    await rig.render();
+    await click(approve());
+    await select("Mobile network", "airtel");
+    await rig.render();
+    assert.equal(rig.nodes.has("Pay K 0.30"), false);
+    await click(approve());
+    rig.implementations.set(COLLECTION, () => ({
+      ok: false,
+      code: "quote_mismatch",
+      quote: { ...canonical, quoteKey: "new", totalAmountCents: 45 },
+    }));
+    await click(rig.nodes.get("Pay K 0.30"));
+    await rig.render();
+    assert.equal(rig.calls.length, 1);
+    assert.equal((rig.calls[0].args as Props).operator, "airtel");
+    assert.equal((rig.calls[0].args as Props).loyaltyPoints, 2);
+    assert.equal(rig.nodes.get("Place Order")?.disabled, true);
+    await click(approve());
+    assert.equal(rig.nodes.get("Pay K 0.45")?.disabled, false);
+  } finally {
+    await rig.mounted.unmount();
+  }
+});
+
+test("a busy Web Lock blocks dispatch without queuing another payment", async () => {
+  const rig = hookRig({ mobileMoney });
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+  const claims: unknown[] = [];
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (
+        key: string,
+        options: unknown,
+        run: (lock: null) => Promise<void>,
+      ) => {
+        claims.push([key, options]);
+        return run(null);
+      },
+    },
+  });
+  try {
+    await rig.render({ available: false });
+    await rig.approve();
+    await rig.submit();
+    assert.equal(claims.length, 0);
+    await rig.render({ available: true });
+    await rig.approve();
+    await rig.submit();
+    assert.deepEqual(claims, [[KEY, { ifAvailable: true }]]);
+    assert.equal(rig.storage.values.size, 0);
+    assert.equal(rig.calls.length, 0);
+    assert.equal(rig.view().canApprove, false);
+  } finally {
+    if (original) {
+      Object.defineProperty(navigator, "locks", original);
+    } else {
+      Reflect.deleteProperty(navigator, "locks");
+    }
+    await rig.mounted.unmount();
+  }
+});
+
+test("reload shows phone approval for a pending receipt, then verifies collection completion", async () => {
+  const rig = pageRig();
+  rig.storage.values.set(KEY, collectionRaw);
+  const completed = {
+    ...success(),
+    kind: collectionRecord.kind,
+    providerStatus: "successful",
+  };
+  const pending = {
+    ...completed,
+    status: "unknown",
+    providerStatus: "pending",
+    application: "pending",
+    accountingApplied: false,
+  };
+  rig.implementations.set(STATUS, () => pending);
+  try {
+    await rig.render();
+    assert.ok(
+      rig.strings.some((text) =>
+        text.includes("Approve the payment on your phone"),
+      ),
+    );
+    await rig.render(); // Clear controls captured during the initial storage read.
+    assert.equal(rig.nodes.has("Place Order"), false);
+    rig.implementations.set(STATUS, () => completed);
+    rig.implementations.set(REFRESH, () => completed);
+    await act(async () => {
+      Reflect.apply(
+        rig.nodes.get("Check status")?.onClick as () => void,
+        undefined,
+        [],
+      );
+    });
+    assert.ok(rig.strings.some((text) => text.includes("Payment completed")));
+    assert.equal(rig.storage.values.size, 0);
   } finally {
     await rig.mounted.unmount();
   }

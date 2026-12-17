@@ -9,12 +9,17 @@ import {
   useState,
 } from "react";
 import { useConvex, useQueries } from "convex/react";
+import {
+  checkoutPayerPhoneValid,
+  type MobileMoneyProvider,
+} from "@gettitonline/shared";
 import { api } from "../../../../convex/_generated/api";
 import {
   browserCheckoutStorage,
   checkoutStorageKey,
   createCheckoutRecord,
   isCheckoutSuccess,
+  isCollectionFailure,
   normalizeCheckoutSelectors,
   parseCheckoutRecord,
   walletBalanceCents,
@@ -35,6 +40,7 @@ export interface WalletCheckoutOptions {
   mergeReady: boolean;
   available: boolean;
   balance: number | undefined;
+  mobileMoney?: { phone: string; operator: MobileMoneyProvider | null };
   storage?: CheckoutStorage;
 }
 
@@ -105,6 +111,8 @@ export interface WalletCheckoutState extends View {
   approve(): void;
   submit(): Promise<void>;
   refresh(): Promise<void>;
+  failed: boolean;
+  retry(): Promise<void>;
 }
 
 export function useWalletCheckout(
@@ -130,22 +138,23 @@ export function useWalletCheckout(
     country = "",
     phone = "",
   } = options.selectors?.shippingAddress ?? {};
-  const { deliveryMethodId, pickupPointId, promoCode } =
+  const { deliveryMethodId, pickupPointId, promoCode, loyaltyPoints } =
     options.selectors ?? {};
-  const hasSelectors = options.selectors !== null;
+  const source = options.selectors?.source;
   const selectors = useMemo(
     () =>
-      hasSelectors
+      source
         ? normalizeCheckoutSelectors({
-            source: "cart",
+            source,
             shippingAddress: { street, city, province, country, phone },
             deliveryMethodId,
             pickupPointId,
             promoCode,
+            loyaltyPoints,
           })
         : null,
     [
-      hasSelectors,
+      source,
       street,
       city,
       province,
@@ -154,6 +163,7 @@ export function useWalletCheckout(
       deliveryMethodId,
       pickupPointId,
       promoCode,
+      loyaltyPoints,
     ],
   );
   const selection = JSON.stringify([
@@ -181,15 +191,25 @@ export function useWalletCheckout(
       ? replacement.quote
       : liveQuote;
   const balance = walletBalanceCents(options.balance);
+  const mobile = options.mobileMoney;
+  const operator = mobile?.operator;
+  const payer = mobile?.phone.trim();
   const eligible = Boolean(
     owner &&
     selectors &&
     options.mergeReady &&
     quote &&
-    balance !== null &&
-    balance >= quote.totalAmountCents,
+    (mobile
+      ? operator && checkoutPayerPhoneValid(payer) && quote.totalAmountCents > 0
+      : balance !== null && balance >= quote.totalAmountCents),
   );
-  const binding = JSON.stringify([selection, quote?.quoteKey ?? null]);
+  const binding = JSON.stringify([
+    selection,
+    quote?.quoteKey ?? null,
+    quote?.totalAmountCents,
+    operator,
+    payer,
+  ]);
   const token = useMemo(
     () => ({ binding, available: options.available, eligible }),
     [binding, options.available, eligible],
@@ -319,7 +339,7 @@ export function useWalletCheckout(
       target: Session,
       work: object,
       retained: Retained,
-      proof: boolean,
+      proof: false | typeof isCheckoutSuccess,
     ): Promise<RetirementOutcome> => {
       if (!key || !owns(target, work, retained)) {
         return "unresolved";
@@ -361,10 +381,7 @@ export function useWalletCheckout(
               requestId: retained.record.requestId,
             },
           );
-          if (
-            !owned() ||
-            !isCheckoutSuccess(before, retained.record, retained.expected)
-          ) {
+          if (!owned() || !proof(before, retained.record, retained.expected)) {
             if (owned()) {
               publish(target, { status: before });
             }
@@ -390,10 +407,7 @@ export function useWalletCheckout(
               requestId: retained.record.requestId,
             },
           );
-          if (
-            !owned() ||
-            !isCheckoutSuccess(after, retained.record, retained.expected)
-          ) {
+          if (!owned() || !proof(after, retained.record, retained.expected)) {
             if (owned()) {
               publish(target, { status: after });
             }
@@ -457,7 +471,8 @@ export function useWalletCheckout(
         publish(target, { status, outcome: "held", error: null });
         if (isCheckoutSuccess(status, retained.record, retained.expected)) {
           if (
-            (await retire(target, work, retained, true)) === "retired" &&
+            (await retire(target, work, retained, isCheckoutSuccess)) ===
+              "retired" &&
             current(target) &&
             target.work === work
           ) {
@@ -588,13 +603,32 @@ export function useWalletCheckout(
     const work = {};
     target.work = work; // Claim synchronously before any storage/SDK boundary.
     publish(target, { busy: true, error: null });
+    const { selectors: approvedSelectors, quote: approvedQuote } = facts;
     let retained: Retained | null = null;
-    try {
-      const record = createCheckoutRecord();
+    const dispatch = async () => {
+      if (
+        !current(target) ||
+        target.work !== work ||
+        target.approval?.token !== facts.token ||
+        retirementHolds.has(key)
+      ) {
+        return;
+      }
+      const destination =
+        mobile && operator && payer ? { phone: payer, operator } : null;
+      if (mobile && !destination) {
+        return;
+      }
+      const record = createCheckoutRecord(
+        destination ? "checkout_collection" : "wallet_purchase",
+      );
       retained = {
         record,
         raw: JSON.stringify(record),
-        expected: { quoteKey: facts.quote.quoteKey },
+        expected: {
+          amountCents: approvedQuote.totalAmountCents,
+          quoteKey: approvedQuote.quoteKey,
+        },
       };
       const previous = await storage.getItem(key);
       if (!current(target) || target.work !== work) {
@@ -636,14 +670,20 @@ export function useWalletCheckout(
         return;
       }
 
-      const result = await convex.mutation(
-        api.paymentOperations.purchaseWithWallet,
-        {
-          ...facts.selectors,
-          requestId: record.requestId,
-          expectedQuoteKey: facts.quote.quoteKey,
-        },
-      );
+      const request = {
+        ...approvedSelectors,
+        requestId: record.requestId,
+        expectedQuoteKey: approvedQuote.quoteKey,
+      };
+      const result = destination
+        ? await convex.action(
+            api.checkoutCollection.initiateCheckoutCollection,
+            { ...request, ...destination },
+          )
+        : await convex.mutation(
+            api.paymentOperations.purchaseWithWallet,
+            request,
+          );
       if (!owns(target, work, retained)) {
         return;
       }
@@ -660,7 +700,7 @@ export function useWalletCheckout(
           }
           setReplacement({
             selection,
-            previousKey: facts.quote.quoteKey,
+            previousKey: approvedQuote.quoteKey,
             quote: result.quote,
           });
           publish(target, {
@@ -672,12 +712,35 @@ export function useWalletCheckout(
         return;
       }
       retained.expected = {
-        quoteKey: facts.quote.quoteKey,
+        quoteKey: approvedQuote.quoteKey,
         operationId: result.operationId,
-        orderIds: result.orderIds,
+        amountCents: approvedQuote.totalAmountCents,
+        orderIds: "orderIds" in result ? result.orderIds : undefined,
       };
       // Initiation is never accounting proof, even when its status says succeeded.
       await observe(target, work, retained, false);
+    };
+    try {
+      const locks = typeof navigator !== "undefined" && navigator.locks;
+      if (locks) {
+        // Never queue a stale second click behind a completed checkout.
+        await locks.request(key, { ifAvailable: true }, async (lock) => {
+          if (lock) {
+            await dispatch();
+          } else if (current(target)) {
+            target.blocked = true;
+            target.approval = null;
+            setApproval(null);
+            publish(target, {
+              blocked: true,
+              error:
+                "Checkout is active in another tab. Reload to check its status.",
+            });
+          }
+        });
+      } else {
+        await dispatch();
+      }
     } catch {
       if (!current(target) || target.work !== work) {
         return;
@@ -725,6 +788,44 @@ export function useWalletCheckout(
     }
   }
 
+  const failed = Boolean(
+    view.retained &&
+    view.status &&
+    isCollectionFailure(
+      view.status,
+      view.retained.record,
+      view.retained.expected,
+    ),
+  );
+  async function retry(): Promise<void> {
+    const target = session;
+    if (
+      !failed ||
+      !current(target) ||
+      target.work ||
+      !target.retained ||
+      target.retained !== view.retained
+    ) {
+      return;
+    }
+    const work = {};
+    target.work = work;
+    publish(target, { busy: true });
+    try {
+      if (
+        (await retire(target, work, target.retained, isCollectionFailure)) ===
+        "retired"
+      ) {
+        publish(target, { outcome: "idle", error: null });
+      }
+    } finally {
+      if (current(target) && target.work === work) {
+        target.work = null;
+        publish(target, { busy: false });
+      }
+    }
+  }
+
   const approved =
     approval !== null &&
     approval.token === facts.token &&
@@ -753,6 +854,8 @@ export function useWalletCheckout(
     approve,
     submit,
     refresh,
+    failed,
+    retry,
     ...view,
   };
 }
