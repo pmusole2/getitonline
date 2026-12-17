@@ -134,7 +134,10 @@ function Resolution({
   const resolve = useMutation(api.disputes.resolveDispute);
   const [outcome, select] = useState<Outcome | "">("");
   const [amount, setAmount] = useState("");
-  const [notes, setNotes] = useState("");
+  const [{ notes, generated }, setNotes] = useState({ notes: "", generated: false });
+  function clearDraft() {
+    if (generated) setNotes({ notes: "", generated: false });
+  }
   const [snapshot, setSnapshot] = useState<{ version: string } | null>(null);
   const open = snapshot?.version === version(d);
   const pending = useRef(snapshot);
@@ -193,7 +196,10 @@ function Resolution({
             type="radio"
             name="resolution"
             checked={outcome === type}
-            onChange={() => select(type as Outcome)}
+            onChange={() => {
+              clearDraft();
+              select(type as Outcome);
+            }}
           />
           {label}
         </label>
@@ -206,7 +212,7 @@ function Resolution({
             value={amount}
             onChange={(e) => {
               setAmount(e.target.value);
-              setNotes("");
+              clearDraft();
             }}
           />
           {!decision && (
@@ -217,10 +223,14 @@ function Resolution({
       {outcome && !gross && <p>Escrow amount unavailable. Check the order.</p>}
       {!!decision && (
         <>
-          <DraftHelp key={decision.label} decision={{ disputeId, ...decision.args }} insert={setNotes} />
+          <DraftHelp
+            key={decision.label}
+            decision={{ disputeId, ...decision.args }}
+            insert={(notes) => setNotes({ notes, generated: true })}
+          />
           <label>
             Resolution notes shared with both parties
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <Textarea value={notes} onChange={(e) => setNotes({ notes: e.target.value, generated: false })} />
           </label>
           <Button
             disabled={!notes.trim()}

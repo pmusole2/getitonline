@@ -181,6 +181,7 @@ test("a moderator change alone retires a pending release", () => {
   const dialog = render();
   controls.queries["disputes.getDispute"] = { ...dispute, moderatorId: "mod" };
   render();
+  assert.match(textOf(render()), /Confirmation closed because the case changed/);
   assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
   assert.equal(controls.calls.length, 0);
 });
@@ -416,4 +417,30 @@ test("Pinkie checks the subject again even when the transport returns advice", a
   await settle();
   assert.equal(current, false);
   assert.doesNotMatch(textOf(render()), /Retired advice/);
+});
+
+test("saved advisory analysis appears only in staff review", () => {
+  for (const staff of [true, false]) {
+    const { render, dispute } = setup(false, staff);
+    Object.assign(dispute, { status: "resolved", aiSummary: "Saved summary", aiSuggestions: ["Saved suggestion"] });
+    const content = textOf(render());
+    for (const text of ["Saved Pinkie analysis", "Advisory only", "Saved summary", "Saved suggestion"])
+      assert.equal(content.includes(text), staff, text);
+  }
+});
+
+test("an unedited Pinkie draft is cleared when the decision changes", async () => {
+  const { render, change, settle } = setup(false, true, {
+    subject: "account:mod", isCurrent: () => true, draft: async () => ({ message: "No refund draft" }),
+  });
+  change(0, "");
+  assert.ok(pressButton(render(), "Draft with Pinkie", "onClick"));
+  await settle();
+  assert.ok(pressButton(findNodes(render(), (n) => n.name === "fieldset"), "Allow", "onClick"));
+  await settle();
+  assert.ok(pressButton(render(), "Use as notes", "onClick"));
+  const inserted = () => findNodes(render(), (n) => n.props.value === "No refund draft").length;
+  assert.equal(inserted(), 1);
+  change(2, "");
+  assert.equal(inserted(), 0);
 });
