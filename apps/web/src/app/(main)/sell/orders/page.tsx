@@ -2,20 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "../../../../../../../convex/_generated/api";
-import { Id } from "../../../../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -26,15 +17,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { SellerOrderActions, useSellerFulfilment } from "@/components/orders/SellerOrderActions";
 import {
   Package,
   Clock,
@@ -44,13 +27,11 @@ import {
   AlertTriangle,
   ShoppingBag,
   ChevronRight,
-  Loader2,
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { formatZMW } from "@gettitonline/shared";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
-import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { canManageCatalog } from "@/lib/roles";
 
@@ -89,89 +70,39 @@ export default function SellerOrdersPage() {
       />
     );
   }
-  return <SellerOrdersContent user={access.user} />;
+  return <SellerOrdersContent key={`${access.user.clerkId}:${access.user._id}:${access.user.role}`} user={access.user} />;
 }
 
 function SellerOrdersContent({ user }: { user: AccountUser }) {
   const hasCatalogAccess = canManageCatalog(user?.role);
   const [activeTab, setActiveTab] = useState<"pending" | "shipped" | "completed" | "all">("pending");
-  const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<Id<"orders"> | null>(null);
-  const [trackingNumber, setTrackingNumber] = useState("");
-  const [shippingCarrier, setShippingCarrier] = useState("");
-  const [isProcessing, setIsProcessing] = useState(false);
-
-  // Get seller's orders
-  const orders = useQuery(
-    api.orders.getManagedCatalogOrders,
-    user?._id && hasCatalogAccess ? {} : "skip"
+  const vendor = useQuery(api.vendors.getMyVendorProfile, hasCatalogAccess ? "skip" : {});
+  const approved = vendor?.status === "approved";
+  const own = useQuery(
+    api.orders.getSellerOrders,
+    approved && !hasCatalogAccess ? { sellerId: user._id } : "skip"
   );
+  const managed = useQuery(
+    api.orders.getManagedCatalogOrders,
+    hasCatalogAccess ? {} : "skip"
+  );
+  const orders = hasCatalogAccess ? managed : own;
+  const fulfilment = useSellerFulfilment(user._id);
 
-  // Mutations
-  const updateOrderStatus = useMutation(api.orders.updateOrderStatus);
-  const markAsShipped = useMutation(api.orders.markAsShipped);
-
-  const handleMarkProcessing = async (orderId: Id<"orders">) => {
-    if (!user) return;
-    setIsProcessing(true);
-
-    try {
-      await updateOrderStatus({
-        orderId,
-        status: "processing",
-      });
-      toast.success("Order marked as processing");
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to update order";
-      toast.error(errorMessage);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleMarkShipped = async () => {
-    if (!user || !selectedOrderId) return;
-    setIsProcessing(true);
-
-    try {
-      await markAsShipped({
-        orderId: selectedOrderId,
-        trackingNumber: trackingNumber || undefined,
-        shippingCarrier: shippingCarrier || undefined,
-      });
-      toast.success("Order marked as shipped");
-      setShippingDialogOpen(false);
-      setTrackingNumber("");
-      setShippingCarrier("");
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to update order";
-      toast.error(errorMessage);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const openShippingDialog = (orderId: Id<"orders">) => {
-    setSelectedOrderId(orderId);
-    setShippingDialogOpen(true);
-  };
-
-  // Loading state
-  if (hasCatalogAccess && orders === undefined) {
-    return <SellerOrdersSkeleton />;
-  }
-
-  if (!hasCatalogAccess) {
+  if (!hasCatalogAccess && vendor !== undefined && !approved) {
     return (
       <div className="container flex flex-col items-center justify-center py-16">
         <Package className="h-16 w-16 text-muted-foreground" />
-        <h1 className="mt-4 text-2xl font-bold">Catalog Access Restricted</h1>
+        <h1 className="mt-4 text-2xl font-bold">Approved seller access required</h1>
         <p className="mt-2 text-center text-muted-foreground">
-          Only Super Admins and Product Uploaders can manage storefront orders.
+          Apply to sell or check your application status.
         </p>
+        <Button asChild className="mt-4"><Link href={ROUTES.SELL}>Vendor application</Link></Button>
       </div>
     );
   }
+
+  if (orders === undefined) return <SellerOrdersSkeleton />;
 
   // Filter orders based on tab
   const filteredOrders = orders?.filter((order) => {
@@ -219,7 +150,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
-            <BreadcrumbLink href={ROUTES.SELL}>Catalog</BreadcrumbLink>
+            <BreadcrumbLink href={ROUTES.SELL}>Selling</BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
@@ -228,7 +159,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <h1 className="mb-6 text-2xl font-bold">Catalog Orders</h1>
+      <h1 className="mb-6 text-2xl font-bold">{hasCatalogAccess ? "Catalog Orders" : "Seller Orders"}</h1>
 
       {/* Pending Orders Alert */}
       {pendingCount > 0 && (
@@ -249,7 +180,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
-        <TabsList className="mb-6">
+        <TabsList className="mb-6 grid h-auto w-full grid-cols-2 sm:inline-flex sm:w-auto">
           <TabsTrigger value="pending">
             Pending ({pendingCount})
           </TabsTrigger>
@@ -278,9 +209,6 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
             filteredOrders?.map((order) => {
               const statusConfig = STATUS_CONFIG[order.status as OrderStatus];
               const StatusIcon = statusConfig?.icon || Package;
-              const canProcess = order.status === "paid";
-              const canShip = order.status === "processing" || order.status === "paid";
-
               return (
                 <Card key={order._id} className="overflow-hidden">
                   <CardContent className="p-0">
@@ -310,7 +238,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
 
                     {/* Order Items */}
                     <div className="p-4">
-                      <div className="flex gap-4">
+                      <div className="flex flex-col gap-4 sm:flex-row">
                         {/* Product Images */}
                         <div className="flex -space-x-2">
                           {order.items.slice(0, 3).map((item, index) => (
@@ -350,30 +278,7 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
 
                         {/* Actions */}
                         <div className="flex flex-col gap-2">
-                          {canProcess && (
-                            <Button
-                              size="sm"
-                              onClick={() => handleMarkProcessing(order._id)}
-                              disabled={isProcessing}
-                            >
-                              {isProcessing ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Start Processing"
-                              )}
-                            </Button>
-                          )}
-
-                          {canShip && (
-                            <Button
-                              size="sm"
-                              onClick={() => openShippingDialog(order._id)}
-                            >
-                              <Truck className="mr-2 h-4 w-4" />
-                              Mark Shipped
-                            </Button>
-                          )}
-
+                          <SellerOrderActions order={order} fulfilment={fulfilment} />
                           <Button variant="ghost" size="sm" asChild>
                             <Link href={ROUTES.ORDER(order._id)}>
                               Details
@@ -391,55 +296,6 @@ function SellerOrdersContent({ user }: { user: AccountUser }) {
         </TabsContent>
       </Tabs>
 
-      {/* Shipping Dialog */}
-      <Dialog open={shippingDialogOpen} onOpenChange={setShippingDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Mark Order as Shipped</DialogTitle>
-            <DialogDescription>
-              Add tracking information for the buyer (optional)
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="trackingNumber">Tracking Number</Label>
-              <Input
-                id="trackingNumber"
-                placeholder="Enter tracking number"
-                value={trackingNumber}
-                onChange={(e) => setTrackingNumber(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="shippingCarrier">Shipping Carrier</Label>
-              <Input
-                id="shippingCarrier"
-                placeholder="e.g., DHL, EMS, Local Courier"
-                value={shippingCarrier}
-                onChange={(e) => setShippingCarrier(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShippingDialogOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button onClick={handleMarkShipped} disabled={isProcessing}>
-              {isProcessing ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Updating...
-                </>
-              ) : (
-                "Mark as Shipped"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -449,14 +305,14 @@ function SellerOrdersSkeleton() {
     <div className="container py-6">
       <Skeleton className="mb-6 h-4 w-48" />
       <Skeleton className="mb-6 h-8 w-40" />
-      <Skeleton className="mb-6 h-10 w-96" />
+      <Skeleton className="mb-6 h-10 w-full max-w-96" />
       <div className="space-y-4">
         {Array.from({ length: 3 }).map((_, i) => (
           <Card key={i}>
             <CardContent className="p-0">
               <Skeleton className="h-16 w-full" />
               <div className="p-4">
-                <div className="flex gap-4">
+                <div className="flex flex-col gap-4 sm:flex-row">
                   <Skeleton className="h-16 w-16 rounded-lg" />
                   <div className="flex-1 space-y-2">
                     <Skeleton className="h-5 w-3/4" />
