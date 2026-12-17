@@ -1,5 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useMutation, useQuery } from 'convex/react';
+import { ConvexError } from 'convex/values';
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Button, Chip, Modal, Portal, Surface, Text, TextInput, useTheme } from 'react-native-paper';
@@ -430,7 +431,7 @@ function SellerOperationsContent({ navigation }: Props) {
     if (!user) return;
 
     try {
-      await reviewReturnRequest({
+      const result = await reviewReturnRequest({
         returnRequestId,
         status,
         resolution:
@@ -440,9 +441,26 @@ function SellerOperationsContent({ navigation }: Props) {
               ? { type: 'refund', notes: 'Refund marked from mobile seller operations.' }
               : undefined,
       });
+      if (status === 'refunded') {
+        const outcome = result && 'accountingOutcome' in result ? result.accountingOutcome : undefined;
+        if (outcome === 'review') {
+          Alert.alert('Refund pending review', 'Check the return status before trying again.');
+          return;
+        }
+        if (outcome !== 'applied' || result?.status !== 'refunded') {
+          Alert.alert('Refund unconfirmed', 'Contact support before trying again.');
+          return;
+        }
+      }
       Alert.alert('Return updated', `Return request marked ${status.replace(/_/g, ' ')}.`);
     } catch (error) {
-      Alert.alert('Unable to update return', error instanceof Error ? error.message : 'Please try again.');
+      const message =
+        error instanceof ConvexError && typeof error.data === 'string'
+          ? error.data
+          : error instanceof Error
+            ? error.message
+            : 'Please try again.';
+      Alert.alert('Unable to update return', message);
     }
   };
 
@@ -607,7 +625,7 @@ function SellerOperationsContent({ navigation }: Props) {
                   ) : null}
                   {request.status === 'received' ? (
                     <Button compact mode="contained" onPress={() => handleReturnAction(request._id, 'refunded')}>
-                      Refunded
+                      Refund buyer
                     </Button>
                   ) : null}
                 </View>

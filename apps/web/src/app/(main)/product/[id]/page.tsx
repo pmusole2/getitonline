@@ -53,6 +53,7 @@ import { createCartCustomizationKey, formatZMW } from "@gettitonline/shared";
 import { useAuth } from "@/hooks/useAuth";
 import { useBehaviorEventSubject } from "@/hooks/useBehaviorEventSubject";
 import { toast } from "sonner";
+import { ContactSeller } from "@/components/messages/ContactSeller";
 import { ProductGrid } from "@/components/product/ProductGrid";
 import { formatDistanceToNow } from "date-fns";
 import { useGuestCart } from "@/providers/GuestCartProvider";
@@ -833,6 +834,9 @@ export default function ProductDetailPage() {
                 </div>
               ) : (
                 <Skeleton className="h-12 w-full" />
+              )}
+              {!isOwnProduct && (
+                <ContactSeller key={`${user?._id}:${product._id}`} productId={product._id} />
               )}
             </CardContent>
           </Card>

@@ -1,9 +1,15 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useQuery, useMutation, useConvex } from "convex/react";
+import { useParams } from "next/navigation";
+import type { FunctionReturnType } from "convex/server";
+import {
+  SellerOrderActions,
+  useSellerFulfilment,
+} from "@/components/orders/SellerOrderActions";
+import { canManageCatalog } from "@/lib/roles";
+import { useQueries, useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "../../../../../../../convex/_generated/api";
 import { Id } from "../../../../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -166,7 +172,6 @@ export default function OrderDetailPage() {
 
 function OrderDetailContent({ user }: { user: AccountUser }) {
   const params = useParams();
-  const router = useRouter();
   const orderId = params.id as Id<"orders">;
 
   const convex = useConvex();
@@ -175,11 +180,20 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [outcomeMessage, setOutcomeMessage] = useState<string | null>(null);
 
-  // Get order details
-  const order = useQuery(
-    api.orders.getOrder,
-    user?._id && !user.isBanned ? { orderId } : "skip",
+  const requests = useMemo(
+    () => ({
+      order: { query: api.orders.getOrder, args: { orderId } },
+    }),
+    [orderId],
   );
+  const result:
+    | FunctionReturnType<typeof api.orders.getOrder>
+    | Error
+    | undefined = useQueries(requests).order;
+  const order = result instanceof Error ? null : result;
+  const staff = canManageCatalog(user.role);
+  const storefront = useQuery(api.platform.getStorefront, staff ? {} : "skip");
+  const fulfilment = useSellerFulfilment(JSON.stringify([orderId, user.role]));
 
   // Mutations
   const confirmDelivery = useMutation(api.orders.confirmDelivery);
@@ -261,12 +275,6 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
         (previous.facts !== facts || previous.convex !== convex ? 1 : 0),
     };
   }, [identity, facts, convex, order?.status]);
-
-  useLayoutEffect(() => {
-    if (order && order.buyerId !== user._id && user.role !== "admin") {
-      router.push(ROUTES.ORDERS);
-    }
-  }, [order, user._id, user.role, router]);
 
   // Render reads the prospective generation; only layout publishes it. Suspended renders cannot revoke current work.
   const generation =
@@ -485,8 +493,20 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     return <OrderDetailSkeleton />;
   }
 
-  // Order not found
-  if (order === null) {
+  const isBuyer = order?.buyerId === user._id;
+  const owner = order?.sellerId === user._id;
+  if (
+    order &&
+    user.role === "catalog_manager" &&
+    !isBuyer &&
+    !owner &&
+    storefront === undefined
+  ) {
+    return <OrderDetailSkeleton />;
+  }
+  const canFulfil =
+    owner || (staff && storefront?.companySellerUserId === order?.sellerId);
+  if (!order || (!isBuyer && !canFulfil && user.role !== "admin")) {
     return (
       <div className="container flex flex-col items-center justify-center py-16">
         <Package className="h-16 w-16 text-muted-foreground" />
@@ -501,22 +521,19 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     );
   }
 
-  // Check if user is the buyer
-  const isBuyer = order.buyerId === user?._id;
-  if (!isBuyer && user?.role !== "admin") {
-    return null;
-  }
-
   const statusConfig = STATUS_CONFIG[order.status as OrderStatus];
   const StatusIcon = statusConfig?.icon || Package;
 
   // Determine available actions
-  const canCancel = ["pending_payment", "paid", "processing"].includes(
-    order.status,
-  );
-  const canConfirmDelivery = order.status === "shipped";
-  const canComplete = order.status === "delivered";
+  const canCancel =
+    (isBuyer || user.role === "admin") &&
+    ["pending_payment", "paid", "processing"].includes(order.status);
+  const canConfirmDelivery = isBuyer && order.status === "shipped";
+  const canComplete = isBuyer && order.status === "delivered";
+  const sellerAction =
+    !isBuyer && canFulfil && ["paid", "processing"].includes(order.status);
   const hasActions =
+    sellerAction ||
     canConfirmDelivery ||
     canComplete ||
     completeOpen ||
@@ -533,7 +550,11 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
-            <BreadcrumbLink href={ROUTES.ORDERS}>My Orders</BreadcrumbLink>
+            <BreadcrumbLink
+              href={isBuyer ? ROUTES.ORDERS : ROUTES.SELLER_ORDERS}
+            >
+              {isBuyer ? "My Orders" : "Seller Orders"}
+            </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
@@ -545,7 +566,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
       {/* Order Header */}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold">Order #{order.orderNumber}</h1>
             <Badge variant={statusConfig?.variant}>
               <StatusIcon className="mr-1 h-3 w-3" />
@@ -568,7 +589,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Content */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="min-w-0 lg:col-span-2 space-y-6">
           {/* Order Progress */}
           {!["cancelled", "disputed"].includes(order.status) && (
             <Card>
@@ -576,7 +597,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
                 <CardTitle>Order Progress</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between overflow-x-auto">
                   {ORDER_STEPS.map((step, index) => {
                     const isCompleted = step.status.includes(order.status);
                     const StepIcon = step.icon;
@@ -668,6 +689,12 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           <Card>
             <CardHeader>
               <CardTitle>Shipping Information</CardTitle>
+              {!isBuyer && (
+                <CardDescription>
+                  Buyer: {order.buyer?.firstName} {order.buyer?.lastName} ·{" "}
+                  {order.deliveryMethodName ?? "Seller delivery"}
+                </CardDescription>
+              )}
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-start gap-3">
@@ -768,6 +795,13 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
               <CardTitle>Actions</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
+              {sellerAction && (
+                <SellerOrderActions
+                  key={order._id}
+                  order={order}
+                  fulfilment={fulfilment}
+                />
+              )}
               {/* Confirm Delivery */}
               {canConfirmDelivery && (
                 <Button
@@ -879,24 +913,25 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           )}
 
           {/* Escrow Info */}
-          {["paid", "processing", "shipped", "delivered"].includes(
-            order.status,
-          ) && (
-            <Card className="bg-green-50 dark:bg-green-950/20">
-              <CardContent className="flex items-start gap-3 p-4">
-                <Shield className="h-5 w-5 shrink-0 text-green-600" />
-                <div>
-                  <p className="font-medium text-green-800 dark:text-green-400">
-                    Payment Protected
-                  </p>
-                  <p className="text-sm text-green-700 dark:text-green-500">
-                    {formatZMW(order.totalAmount)} is held in escrow and will be
-                    released to the store once you complete the order.
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+          {isBuyer &&
+            ["paid", "processing", "shipped", "delivered"].includes(
+              order.status,
+            ) && (
+              <Card className="bg-green-50 dark:bg-green-950/20">
+                <CardContent className="flex items-start gap-3 p-4">
+                  <Shield className="h-5 w-5 shrink-0 text-green-600" />
+                  <div>
+                    <p className="font-medium text-green-800 dark:text-green-400">
+                      Payment Protected
+                    </p>
+                    <p className="text-sm text-green-700 dark:text-green-500">
+                      {formatZMW(order.totalAmount)} is held in escrow and will
+                      be released to the store once you complete the order.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
         </div>
       </div>
     </div>
@@ -912,7 +947,7 @@ function OrderDetailSkeleton() {
         <Skeleton className="h-6 w-24" />
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-6">
+        <div className="min-w-0 lg:col-span-2 space-y-6">
           <Skeleton className="h-40 w-full rounded-lg" />
           <Skeleton className="h-64 w-full rounded-lg" />
           <Skeleton className="h-48 w-full rounded-lg" />

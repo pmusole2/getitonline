@@ -25,6 +25,7 @@ import {
 import {
   Search,
   ShoppingCart,
+  MessageCircle,
   Menu,
   Plus,
   Package,
@@ -64,6 +65,11 @@ export function Header() {
   const cartCount = isSignedIn
     ? signedInCartCount ?? 0
     : guestCartSummary.itemCount;
+
+  const unread = useQuery(
+    api.conversations.getUnreadConversationCount,
+    accountReady && user ? { userId: user._id } : "skip"
+  );
 
   const vendorProfile = useQuery(
     api.vendors.getMyVendorProfile,
@@ -169,6 +175,11 @@ export function Header() {
                     variant="ghost"
                     className="relative h-8 w-8 rounded-full"
                   >
+                    {!!unread && (
+                      <span className="absolute -right-1 -top-1 z-10 rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
+                        {unread}<span className="sr-only"> unread conversations</span>
+                      </span>
+                    )}
                     <Avatar className="h-8 w-8">
                       <AvatarImage
                         src={clerkUser?.imageUrl}
@@ -208,6 +219,13 @@ export function Header() {
                     <Link href={ROUTES.PROFILE}>
                       <User className="mr-2 h-4 w-4" />
                       Profile
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href={ROUTES.MESSAGES}>
+                      <MessageCircle className="mr-2 h-4 w-4" />
+                      Messages
+                      {!!unread && <Badge className="ml-auto">{unread}</Badge>}
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>

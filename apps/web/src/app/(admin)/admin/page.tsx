@@ -1,6 +1,7 @@
 "use client";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FinanceSummary } from "@/components/admin/FinanceSummary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,8 +11,6 @@ import {
   ShoppingCart,
   AlertTriangle,
   Wallet,
-  TrendingUp,
-  TrendingDown,
   ClipboardCheck,
 } from "lucide-react";
 import { useQuery } from "convex/react";
@@ -107,49 +106,30 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       title: "Total Orders",
       value: orderStats?.total ?? 0,
       icon: ShoppingCart,
-      change: "+12%",
-      trend: "up" as const,
+      href: ROUTES.ADMIN_ORDERS,
     },
     {
       title: "Processing",
       value: orderStats?.processing ?? 0,
       icon: Package,
-      change: "Active",
-      trend: "up" as const,
+      href: `${ROUTES.ADMIN_ORDERS}?status=processing`,
     },
     {
       title: "Open Disputes",
       value: disputeStats?.open ?? 0,
       icon: AlertTriangle,
-      change:
-        disputeStats?.open && disputeStats.open > 0
-          ? "Needs attention"
-          : "All clear",
-      trend:
-        disputeStats?.open && disputeStats.open > 0
-          ? ("down" as const)
-          : ("up" as const),
     },
     {
       title: "Pending Listings",
       value: pendingListings?.length ?? 0,
       icon: ClipboardCheck,
-      change:
-        pendingListings && pendingListings.length > 0
-          ? "Approve now"
-          : "All clear",
-      trend:
-        pendingListings && pendingListings.length > 0
-          ? ("down" as const)
-          : ("up" as const),
       href: ROUTES.ADMIN_LISTING_REVIEW,
     },
     {
-      title: "Escrow Balance",
+      title: "Escrow Balance (held and disputed)",
       value: formatZMW(escrowStats?.totalGrossHeld ?? 0),
       icon: Wallet,
-      change: `${escrowStats?.heldCount ?? 0} held`,
-      trend: "up" as const,
+      href: ROUTES.ADMIN_ESCROW,
     },
   ];
 
@@ -198,22 +178,6 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                   </CardHeader>
                   <CardContent>
                     <div className="text-2xl font-bold">{stat.value}</div>
-                    <div className="flex items-center gap-1 text-xs">
-                      {stat.trend === "up" ? (
-                        <TrendingUp className="h-3 w-3 text-green-500" />
-                      ) : (
-                        <TrendingDown className="h-3 w-3 text-red-500" />
-                      )}
-                      <span
-                        className={
-                          stat.trend === "up"
-                            ? "text-green-500"
-                            : "text-red-500"
-                        }
-                      >
-                        {stat.change}
-                      </span>
-                    </div>
                   </CardContent>
                 </Card>
               );
@@ -226,6 +190,8 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
               );
             })}
       </div>
+
+      <FinanceSummary adminId={user._id} />
 
       {/* Content Grid */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -398,7 +364,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
       {escrowStats && (
         <Card>
           <CardHeader>
-            <CardTitle>Platform Revenue</CardTitle>
+            <CardTitle>Escrow fees and seller payouts</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid gap-4 md:grid-cols-3">
@@ -407,7 +373,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                   {formatZMW(escrowStats.totalPlatformFees)}
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Total Platform Fees (5%)
+                  Original platform fees (before refunds)
                 </p>
               </div>
               <div className="rounded-lg border p-4 text-center">
