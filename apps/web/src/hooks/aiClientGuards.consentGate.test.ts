@@ -283,7 +283,7 @@ describe("web callers restore their busy state", () => {
   });
 
   it("the home visual search clears its loading state in finally around the gate", () => {
-    const page = read("apps/web/src/app/(main)/page.tsx");
+    const page = read("apps/web/src/components/ai/ImageSearch.tsx");
     const handler = page.slice(
       page.indexOf("const handleImageSearch"),
       page.indexOf("return (", page.indexOf("const handleImageSearch")),

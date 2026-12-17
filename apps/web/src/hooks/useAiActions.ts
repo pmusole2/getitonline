@@ -29,6 +29,7 @@ export interface WebAiActions {
   readonly subject: AiSubject;
   // False once the active account has changed since these actions were created. A page checks it after each await.
   isCurrent(): boolean;
+  getRecommendations: AiRequests["getRecommendations"];
   visualSearch(input: { imageDataUrl: string }): Promise<VisualSearchReply>;
   moderateListing(input: { productId: string }): Promise<ModerationReply>;
 }
@@ -161,7 +162,9 @@ export function useAiActions(): WebAiActions {
 
   const requests = useMemo(
     () =>
-      (feature: "image_search" | "listing_moderation"): AiRequests =>
+      (
+        feature: "image_search" | "listing_moderation" | "dispute",
+      ): AiRequests =>
         createAiRequests({
           transport,
           // The same decision the consent gate uses, so an acceptance the gate holds for this page session is admitted here too.
@@ -181,6 +184,11 @@ export function useAiActions(): WebAiActions {
     () => ({
       subject,
       isCurrent: () => currentSubject().generation === active.generation,
+      // "dispute" is the general disclosure, including shopping activity.
+      getRecommendations: async (input) => {
+        assertSubjectCurrent(active, currentSubject());
+        return requests("dispute").getRecommendations(input);
+      },
       visualSearch: async (input) => {
         assertSubjectCurrent(active, currentSubject());
         return requests("image_search").visualSearch(input);

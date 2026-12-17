@@ -1,20 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { api } from "../../../../../../convex/_generated/api";
-import { Button } from "@/components/ui/button";
+import { Discovery } from "@/components/product/Discovery";
+import { limit } from "@/lib/discovery";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ProductGrid } from "@/components/product/ProductGrid";
-import {
-  ProductFilters,
-  ProductSortSelect,
-  FilterState,
-} from "@/components/product/ProductFilters";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
-import { ChevronRight, LayoutGrid, List, Car, Laptop, Wrench, Package } from "lucide-react";
+import { ChevronRight, Car, Laptop, Wrench, Package } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 
 const categoryIcons: Record<string, React.ElementType> = {
@@ -25,20 +20,11 @@ const categoryIcons: Record<string, React.ElementType> = {
 };
 
 export default function BrowsePage() {
-  const [filters, setFilters] = useState<FilterState>({
-    conditions: [],
-    priceMin: 0,
-    priceMax: 100000,
-    province: "",
-    sortBy: "newest",
-  });
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-
   // Get categories
   const categories = useQuery(api.categories.getParentCategories);
 
   // Get products with filters
-  const products = useQuery(api.products.getRecentProducts, { limit: 24 });
+  const products = useQuery(api.products.getRecentProducts, { limit });
 
   return (
     <div className="container py-6">
@@ -94,71 +80,12 @@ export default function BrowsePage() {
             )}
           </div>
 
-          {/* Filters */}
-          <div className="hidden lg:block">
-            <h2 className="mb-4 text-lg font-semibold">Filters</h2>
-            <ProductFilters filters={filters} onFiltersChange={setFilters} />
-          </div>
         </aside>
-
-        {/* Main Content */}
-        <main className="flex-1">
-          {/* Header */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold">All Products</h1>
-              <p className="text-muted-foreground">
-                {products?.length ?? 0} products available
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {/* Mobile Filters */}
-              <div className="lg:hidden">
-                <ProductFilters filters={filters} onFiltersChange={setFilters} />
-              </div>
-
-              {/* Sort */}
-              <ProductSortSelect
-                value={filters.sortBy}
-                onChange={(value) => setFilters({ ...filters, sortBy: value })}
-              />
-
-              {/* View Mode Toggle */}
-              <div className="hidden items-center rounded-lg border p-1 sm:flex">
-                <Button
-                  variant={viewMode === "grid" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setViewMode("grid")}
-                >
-                  <LayoutGrid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setViewMode("list")}
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Products Grid */}
-          <ProductGrid
-            products={products}
-            columns={viewMode === "grid" ? 3 : 2}
-            emptyMessage="No products found. Try adjusting your filters."
-          />
-
-          {/* Load More */}
-          {products && products.length >= 24 && (
-            <div className="mt-8 flex justify-center">
-              <Button variant="outline">Load More Products</Button>
-            </div>
-          )}
+        <main className="min-w-0 flex-1">
+          <h1 className="mb-4 text-2xl font-bold">Recent Products</h1>
+          <Suspense fallback={<Skeleton className="h-36" />}>
+            <Discovery products={products} />
+          </Suspense>
         </main>
       </div>
     </div>

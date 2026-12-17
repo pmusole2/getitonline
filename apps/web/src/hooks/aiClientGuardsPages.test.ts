@@ -11,7 +11,7 @@ const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const read = (relativePath: string) =>
   readFileSync(resolve(repoRoot, relativePath), "utf8");
 
-const homePage = read("apps/web/src/app/(main)/page.tsx");
+const homePage = read("apps/web/src/components/ai/ImageSearch.tsx");
 const reviewPage = read(
   "apps/web/src/app/(admin)/admin/products/review/page.tsx",
 );
