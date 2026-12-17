@@ -2984,6 +2984,35 @@ for (const [code, collection, message] of [
   });
 }
 
+test("Check status reconciles a late denial only after confirming empty storage", async () => {
+  const rig = hookRig();
+  const response = deferred<unknown>();
+  rig.implementations.set(PURCHASE, () => response.promise);
+  try {
+    await rig.render();
+    await rig.approve();
+    let sent!: Promise<void>;
+    await act(async () => {
+      sent = rig.view().submit();
+    });
+    await rig.render({ owner: null });
+    await rig.render({ owner: OWNER });
+    assert.ok(rig.view().retained);
+    response.reject(new ConvexError({ code: "wallet_frozen" }));
+    await sent;
+    assert.equal(rig.storage.values.has(KEY), false);
+    rig.storage.values.set(KEY, RAW);
+    await act(async () => rig.view().refresh());
+    assert.ok(rig.view().retained);
+    rig.storage.values.delete(KEY);
+    await act(async () => rig.view().refresh());
+    assert.equal(rig.view().retained, null);
+    assert.match(rig.view().error ?? "", /frozen/i);
+  } finally {
+    await rig.mounted.unmount();
+  }
+});
+
 for (const newer of [false, true]) {
   test(`late denial after unmount clears only the original raw record (replaced: ${newer})`, async () => {
     const rig = hookRig();

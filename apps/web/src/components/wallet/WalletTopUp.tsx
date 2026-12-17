@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { checkoutPayerPhoneValid } from "@gettitonline/shared";
+import { checkoutPayerPhoneValid, formatZMW } from "@gettitonline/shared";
 import { usePaymentAvailability } from "@/hooks/usePaymentAvailability";
 import { topUpCents, useWalletOperation } from "@/hooks/useWalletOperation";
 import { Button } from "@/components/ui/button";
@@ -76,6 +76,9 @@ export function WalletTopUp({
       {op.record && (
         <>
           <p role="status">{(op.record.kind === "withdrawal_transfer" ? withdrawals : messages)[op.state]}</p>
+          {op.record.kind === "withdrawal_transfer" && (
+            <p>Provider fee: {op.feeCents === null ? "Unknown" : formatZMW(op.feeCents / 100)}</p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button disabled={op.busy} onClick={op.check}>
               Check status

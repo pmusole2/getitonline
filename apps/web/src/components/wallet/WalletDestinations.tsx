@@ -189,7 +189,7 @@ function Withdraw({ op, account, balance }: { op: Operation; account: Destinatio
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>{approval && valid ? "Confirm withdrawal" : "Withdraw from wallet"}</DialogTitle>
-        <DialogDescription>Check the destination carefully. No fee is shown.</DialogDescription>
+        <DialogDescription>Check the destination carefully. The provider fee will appear when available.</DialogDescription>
         <Details account={account} />
         {approval && valid ? (
           <>

@@ -111,7 +111,8 @@ export function PendingPayment({
   }
   if (!pending) {
     return checkout.retained?.record.orderId === order._id ||
-      checkout.completed?.orderId
+      checkout.completed?.orderId ||
+      (!checkout.retained && checkout.error)
       ? recovery
       : null;
   }

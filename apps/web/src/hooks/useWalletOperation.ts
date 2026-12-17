@@ -131,10 +131,19 @@ export function useWalletOperation(
     live: Status;
     value: CheckoutStatus;
   }>();
-  const state = outcome(
-    record ?? null,
-    checked && checked.raw === record?.raw && checked.live === live ? checked.value : live,
-  );
+  const status = checked && checked.raw === record?.raw && checked.live === live ? checked.value : live;
+  const state = outcome(record ?? null, status);
+  const feeCents =
+    record?.kind === "withdrawal_transfer" &&
+    !(status instanceof Error) &&
+    status?.result === "found" &&
+    status.kind === record.kind &&
+    status.requestId === record.requestId &&
+    status.feeCents !== null &&
+    Number.isSafeInteger(status.feeCents) &&
+    status.feeCents >= 0
+      ? status.feeCents
+      : null;
   const session = useMemo(() => ({ key, client, active: false, running: false }), [key, client]);
   const latest = useRef({ enabled, state, live, balance });
   useLayoutEffect(() => {
@@ -281,5 +290,5 @@ export function useWalletOperation(
     });
   }
 
-  return { record, state, error, busy, topUp, withdraw, destinations, check, dismiss } as const;
+  return { record, state, feeCents, error, busy, topUp, withdraw, destinations, check, dismiss } as const;
 }

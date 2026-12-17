@@ -190,6 +190,15 @@ test("registered top-up refuses before writing or posting, then permits a fresh 
   assert.ok(status && typeof status === "object" && "result" in status && status.result === "found");
 });
 
+test("a withdrawal-only refusal cannot release a top-up", async (t) => {
+  const { render, views, storage, action } = setup(t);
+  action(async () => { throw new ConvexError({ code: "wallet_missing" }); });
+  await render();
+  await act(async () => { await submit(views[0]); });
+  assert.ok(storage.has(key));
+  assert.ok(views[0].record);
+});
+
 test("late unknown error stays held without crossing accounts or allowing a second attempt", async (t) => {
   const { render, views, storage, action } = setup(t);
   let reject!: (error: unknown) => void;
@@ -338,7 +347,11 @@ test("withdrawal owns the shared lock and recovers with payments off, failure re
     await deliver(client, statusName, { ...proof, ...patch });
     assert.notEqual(views[0].state, "failed");
   }
-  await deliver(client, statusName, proof);
+  assert.equal(views[0].feeCents, null);
+  await deliver(client, statusName, { ...proof, feeCents: 17, requestId: "other" });
+  assert.equal(views[0].feeCents, null);
+  await deliver(client, statusName, { ...proof, feeCents: 17 });
+  assert.equal(views[0].feeCents, 17);
   assert.equal(views[0].state, "failed");
   await act(async () => {
     await views[0].dismiss();
