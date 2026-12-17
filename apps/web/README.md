@@ -1,13 +1,12 @@
 # Gettitonline Web
 
-Next.js web surface for browsing, checkout parity, seller flows, and admin support.
-
-For this beta cycle, web is maintained for correctness and internal validation, but the public release focus is `iOS + API`.
+The Next.js app supports browsing, messaging, checkout, order tracking, disputes, seller tools and administration. Payment availability depends on the backend configuration.
 
 ## Local development
 
-1. Copy values from [.env.local.example](/Users/macbookair/Desktop/Auto%20Marketplace/apps/web/.env.local.example)
-2. Run `npm run dev --workspace=apps/web`
+1. From the repository root, install dependencies with `npm ci`.
+2. In `apps/web/.env.local`, set `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` for your development environment.
+3. Run `npm run dev --workspace=apps/web`.
 
 ## Verification
 

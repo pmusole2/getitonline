@@ -6,7 +6,7 @@ Gettitonline is a monorepo for an escrow-based marketplace focused on mobile-fir
 
 - `apps/mobile`: Expo / React Native app for the iOS beta and TestFlight builds
 - `apps/api`: NestJS sidecar for payments, webhooks, and AI integrations
-- `apps/web`: Next.js admin and parity surface for browser-based flows
+- `apps/web`: Next.js marketplace, seller workspace and staff portal
 - `convex`: primary backend data model, queries, mutations, and storage
 - `packages/shared`: shared schemas, types, and formatting utilities
 
@@ -31,7 +31,14 @@ See [apps/api/.env.example](/Users/macbookair/Desktop/Auto%20Marketplace/apps/ap
 
 ### Web
 
-See [apps/web/.env.local.example](/Users/macbookair/Desktop/Auto%20Marketplace/apps/web/.env.local.example).
+The [web app](apps/web/README.md) uses Clerk and the same Convex backend as mobile. For local development, configure `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `NEXT_PUBLIC_CONVEX_URL` in `apps/web/.env.local` for your development environment.
+
+- Buyers can search products and stores, message sellers, manage orders and disputes, and edit their profile and settings. Pinkie offers shopping chat and dispute assistance with consent.
+- Checkout supports loyalty points, wallet payments, mobile money and payment of pending orders. The wallet supports top-ups and withdrawals to saved destinations. Payment initiation depends on server availability.
+- Sellers can manage listings, import CSV drafts, fulfil orders, print packing slips, and handle returns and reviews.
+- Staff tools include listing review, disputes, stores, orders, escrow, transactions, categories, promotions and delivery. Access depends on role.
+
+See the [web implementation status](WEB_APP_IMPLEMENTATION_PLAN.md#current-implementation) for remaining differences and verification limits.
 
 ## Local startup order
 

@@ -127,12 +127,20 @@ type RetirementOutcome = "retired" | RestorationOutcome;
 // This is neither durable storage nor a cross-tab lock; it grants no purchase authority.
 const retirementHolds = new Map<string, RetirementHold>();
 
+// An empty slot alone is never proof. A remount can observe a request before
+// the initiating page finishes removing it after a definitive rejection.
+const lateDenials = new Map<
+  string,
+  { raw: string; reason: string; code?: string }
+>();
+
 interface View {
   loaded: boolean;
   blocked: boolean;
   busy: boolean;
   retained: Retained | null;
   error: string | null;
+  errorCode?: string;
   completed?: CheckoutRecord;
   reviewOrderId?: string;
   outcome: "idle" | "held" | "success" | "mismatch";
@@ -374,7 +382,13 @@ export function useWalletCheckout(
     (target: Session, patch: Partial<View>): void => {
       if (current(target)) {
         setView((previous) =>
-          current(target) ? { ...previous, ...patch } : previous,
+          current(target)
+            ? {
+                ...previous,
+                ...("error" in patch && { errorCode: undefined }),
+                ...patch,
+              }
+            : previous,
         );
       }
     },
@@ -779,6 +793,7 @@ export function useWalletCheckout(
       }
       target.retained = retained;
       publish(target, { retained, outcome: "held" });
+      lateDenials.delete(key);
       await storage.setItem(key, retained.raw);
       if (!owns(target, work, retained)) {
         return;
@@ -807,7 +822,10 @@ export function useWalletCheckout(
       };
       // A definitive rejection has no accounting proof to recover. Even after
       // navigation, remove only this exact value under its original owner key.
-      const releaseDenied = async (): Promise<boolean> => {
+      const releaseDenied = async (
+        reason: string,
+        code?: string,
+      ): Promise<boolean> => {
         if ((await storage.getItem(key)) !== retained.raw) {
           throw new Error("Checkout identity changed");
         }
@@ -816,6 +834,7 @@ export function useWalletCheckout(
           throw new Error("Checkout removal not confirmed");
         }
         if (!owns(target, work, retained)) {
+          lateDenials.set(key, { raw: retained.raw, reason, code });
           return false;
         }
         target.retained = null;
@@ -840,12 +859,14 @@ export function useWalletCheckout(
         if (!reason) {
           throw error;
         }
-        if (await releaseDenied()) {
+        const code =
+          error instanceof ConvexError ? error.data?.code : undefined;
+        if (await releaseDenied(reason, code)) {
           publish(target, {
             outcome: "idle",
             error: reason,
-            ...(error instanceof ConvexError &&
-            error.data?.code === "evidence_review"
+            errorCode: code,
+            ...(code === "evidence_review"
               ? { reviewOrderId: record.orderId }
               : {}),
           });
@@ -857,7 +878,11 @@ export function useWalletCheckout(
         result.code === "quote_mismatch" &&
         result.quote?.quoteKey
       ) {
-        if (await releaseDenied()) {
+        if (
+          await releaseDenied(
+            "The quote changed. Review the current quote and explicitly approve again.",
+          )
+        ) {
           if (
             !current(target) ||
             target.work !== work ||
@@ -954,7 +979,39 @@ export function useWalletCheckout(
     target.work = work;
     publish(target, { busy: true });
     try {
+      if (key && lateDenials.get(key)?.raw === retained.raw) {
+        const raw = await storage.getItem(key);
+        const denial = lateDenials.get(key);
+        if (!owns(target, work, retained)) {
+          return;
+        }
+        if (
+          raw === null &&
+          denial?.raw === retained.raw &&
+          !retirementHolds.has(key)
+        ) {
+          target.retained = null;
+          publish(target, {
+            retained: null,
+            status: undefined,
+            outcome: "idle",
+            error: denial.reason,
+            errorCode: denial.code,
+            ...(denial.code === "evidence_review"
+              ? { reviewOrderId: retained.record.orderId }
+              : {}),
+          });
+          return;
+        }
+      }
       await observe(target, work, retained, true);
+    } catch {
+      if (owns(target, work, retained)) {
+        publish(target, {
+          error:
+            "Cannot verify checkout storage. Keep this payment and contact support.",
+        });
+      }
     } finally {
       if (current(target) && target.work === work) {
         target.work = null;

@@ -190,6 +190,15 @@ test("registered top-up refuses before writing or posting, then permits a fresh 
   assert.ok(status && typeof status === "object" && "result" in status && status.result === "found");
 });
 
+test("a withdrawal-only refusal cannot release a top-up", async (t) => {
+  const { render, views, storage, action } = setup(t);
+  action(async () => { throw new ConvexError({ code: "wallet_missing" }); });
+  await render();
+  await act(async () => { await submit(views[0]); });
+  assert.ok(storage.has(key));
+  assert.ok(views[0].record);
+});
+
 test("late unknown error stays held without crossing accounts or allowing a second attempt", async (t) => {
   const { render, views, storage, action } = setup(t);
   let reject!: (error: unknown) => void;
@@ -338,7 +347,13 @@ test("withdrawal owns the shared lock and recovers with payments off, failure re
     await deliver(client, statusName, { ...proof, ...patch });
     assert.notEqual(views[0].state, "failed");
   }
-  await deliver(client, statusName, proof);
+  assert.equal(views[0].feeCents, null);
+  await deliver(client, statusName, { ...proof, feeCents: 17, requestId: "other" });
+  assert.equal(views[0].feeCents, null);
+  await deliver(client, statusName, { ...proof, feeCents: 17, kind: "top_up_collection" });
+  assert.equal(views[0].feeCents, null);
+  await deliver(client, statusName, { ...proof, feeCents: 17 });
+  assert.equal(views[0].feeCents, 17);
   assert.equal(views[0].state, "failed");
   await act(async () => {
     await views[0].dismiss();
@@ -594,6 +609,9 @@ test("directory and verified bank registration work while payments are disabled"
   assert.equal(saved.accountName, "Fixture");
   assert.equal(saved.accountNumber, destination.accountNumber);
   assert.equal(calls, 2);
+  action(() => { throw new ConvexError({ code: "resolution_failed" }); });
+  await act(async () => { await dest().register(destination); });
+  assert.match(dest().notice, /provider.*unavailable.*bank and account number/i);
 });
 
 test("banned accounts cannot list, register, look up banks or initiate withdrawals", async (t) => {
@@ -658,5 +676,23 @@ test("switching account discards late bank and registration results before any f
     assert.equal(reads, 1);
     assert.equal(views[0].destinations.banks, undefined);
     assert.equal(views[0].destinations.notice, "");
+  }
+});
+
+test("destination refusal distinguishes invalid details, possible outages and unavailable verification", async (t) => {
+  const { views, render, action } = withdrawalFixture(t);
+  await render();
+  for (const [code, expected] of [
+    ["resolution_failed", /provider.*unavailable.*number and network/i],
+    ["invalid_destination", /number and network/i],
+    ["not_started", /verification is temporarily unavailable/i],
+    ["unknown", /check the saved list/i],
+  ] as const) {
+    action(() => { throw new ConvexError({ code }); });
+    await act(async () => {
+      await views[0].destinations.register({ type: "mobile_money", phone, operator: "mtn" });
+    });
+    assert.match(views[0].destinations.notice, expected);
+    if (code === "invalid_destination") assert.doesNotMatch(views[0].destinations.notice, /provider/i);
   }
 });

@@ -163,11 +163,20 @@ test("outsider denied by backend sees an unavailable page without private data",
     }),
     /Unauthorized/,
   );
-  for (const value of [new Error("Unauthorized"), order]) {
+  controls.queries["orders.getOrder"] = null;
+  const absent = textOf(render().tree);
+  assert.match(absent, /We couldn't show this order.*may not exist.*may not have access.*connection failed.*Try again.*Back to Orders/);
+  for (const value of [
+    new Error("Internal request detail"),
+    new Error("Unauthorized"),
+    new Error("[CONVEX Q(orders:getOrder)] Uncaught Error: Unauthorized\n  Called by client"),
+    new Error("[CONVEX Q(orders:getOrder)] Server Error\n  Called by client"),
+    order,
+  ]) {
     controls.queries["orders.getOrder"] = value;
     const content = textOf(render().tree);
-    assert.match(content, /Order Not Found/);
-    assert.doesNotMatch(content, /Private Street|ORD-123|Unauthorized/);
+    assert.equal(content, absent);
+    assert.doesNotMatch(content, /Private Street|ORD-123|Unauthorized|Internal request detail|Server Error/);
   }
 });
 
@@ -228,6 +237,7 @@ test("company staff process a company order and notify the buyer, admins cannot 
   };
   const content = textOf(render().tree);
   assert.match(content, /Private Street/);
+  assert.ok(findNodes(render().tree, (n) => n.props.href === "/admin/orders").length);
   assert.doesNotMatch(content, /Start Processing/);
 });
 
@@ -597,4 +607,28 @@ test("order activity respects eligibility, escrow proof and seller access", () =
   assert.match(textOf(render().tree), /View dispute/);
   controls.auth.user = { ...seller, _id: "unrelated" };
   assert.ok(render().queryCalls.every((q) => !/^(delivery|reviews|disputes|escrow)\./.test(q.name)));
+});
+
+test("a paid order only keeps checkout notices relevant after payment", () => {
+  const checkout = { error: "Checkout notice", errorCode: "" };
+  const harness = createHarness({
+    controls: createControls(),
+    aliases: { "@/": src },
+    packages: { "@gettitonline/shared": { formatZMW, resolvePaymentAvailability, detectProvider } },
+    files: { [src + "hooks/useWalletCheckout.ts"]: { useWalletCheckout: () => checkout } },
+  });
+  const panel = harness.load(src + "components/orders/PendingPayment.tsx").PendingPayment;
+  const show = (status: string) =>
+    textOf(harness.render(panel, { order: { ...order, status }, user: seller }).tree);
+  for (const [code, message, keep] of [
+    ["order_not_pending", "No longer awaiting payment", true],
+    ["evidence_review", "Do not pay again", true],
+    ["insufficient_funds", "Balance too low", false],
+    ["not_started", "Provider unavailable", false],
+    ["", "Cannot verify storage. Contact support before paying.", false],
+  ] as const) {
+    Object.assign(checkout, { errorCode: code || undefined, error: message });
+    assert.ok(show("pending_payment").includes(message));
+    assert.equal(show("paid").includes(message), keep, message);
+  }
 });

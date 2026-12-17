@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useState } from "react";
+import { ConvexError } from "convex/values";
 import { useConvex } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
@@ -87,8 +88,16 @@ export function useWalletDestinations(current: () => boolean) {
           let message = "Destination saved. Review the account details below before withdrawing.";
           try {
             await client.action(provider.registerPaymentAccount, { destination });
-          } catch {
-            message = "Could not confirm registration. Check the saved list before trying again.";
+          } catch (error) {
+            const code = error instanceof ConvexError ? error.data?.code : undefined;
+            if (code === "resolution_failed" || code === "invalid_destination") {
+              const mobile = destination.type === "mobile_money";
+              const details = mobile ? "number and network" : "bank and account number";
+              message = code === "resolution_failed"
+                ? `Verification failed. The provider may be temporarily unavailable. Check the ${details} or try again later.`
+                : `Could not verify this ${mobile ? "mobile" : "bank"} account. Check the ${details}.`;
+            } else if (code === "not_started") message = "Destination verification is temporarily unavailable.";
+            else message = "Could not confirm registration. Check the saved list before trying again.";
           }
           if (!valid()) return;
           setNotice(message);

@@ -164,3 +164,56 @@ test("contact seller opens the existing thread without starting another", async 
     ),
   );
 });
+
+test("only a fully visible message window can clear unread messages", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+  const { controls, render } = setup();
+  const thread = { ...conversation, buyerUnreadCount: 1, lastMessageAt: 101 };
+  controls.queries["conversations.getConversation"] = thread;
+  controls.queries["conversations.getConversationMessages"] = Array.from(
+    { length: 100 },
+    (_, i) => ({
+      _id: String(i),
+      createdAt: i + 1,
+      senderId: "seller",
+      content: "Hello",
+    }),
+  );
+  const reads = () =>
+    controls.calls.filter(
+      (call) => call.name === "mutation:conversations.markConversationRead",
+    );
+  render();
+  assert.equal(reads().length, 0);
+  thread.lastMessageAt = 100;
+  render();
+  assert.equal(reads().length, 1);
+});
+
+test("when scrolled up, only a new message of my own scrolls to the end", () => {
+  const { controls, render } = setup();
+  const log = findNodes(render(), (n) => n.props.role === "log")[0].props;
+  const viewport = { scrollTop: 10, scrollHeight: 900, clientHeight: 200 };
+  Object.assign(log.ref as object, { current: viewport });
+  assert.ok(typeof log.onScroll === "function");
+  log.onScroll({ currentTarget: viewport });
+  for (const senderId of ["seller", "buyer"]) {
+    controls.queries["conversations.getConversationMessages"] = [
+      { _id: senderId, senderId, createdAt: 2, content: "New" },
+    ];
+    render();
+    assert.equal(viewport.scrollTop, senderId === "buyer" ? 900 : 10);
+  }
+});

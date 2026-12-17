@@ -96,9 +96,13 @@ export function PendingPayment({
     mobileMoney: choice.mobileMoney,
   });
   const quote = checkout.quote;
+  const showError =
+    pending ||
+    checkout.errorCode === "order_not_pending" ||
+    checkout.errorCode === "evidence_review";
   const recovery = (
     <PaymentRecovery
-      checkout={checkout}
+      checkout={showError ? checkout : { ...checkout, error: null }}
       paymentsAvailable={available}
       orderId={order._id}
     />
@@ -111,7 +115,8 @@ export function PendingPayment({
   }
   if (!pending) {
     return checkout.retained?.record.orderId === order._id ||
-      checkout.completed?.orderId
+      checkout.completed?.orderId ||
+      (!checkout.retained && showError && checkout.error)
       ? recovery
       : null;
   }

@@ -119,7 +119,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
     },
     {
       title: "Open Disputes",
-      value: openDisputes?.length ?? 0,
+      value: openDisputes?.length ?? "…",
       href: ROUTES.ADMIN_DISPUTES,
       icon: AlertTriangle,
     },

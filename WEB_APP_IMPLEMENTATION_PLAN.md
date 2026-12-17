@@ -1,6 +1,24 @@
 # Gettitonline - Web App Implementation Plan
 
-## Overview
+## Current implementation
+
+The [Next.js App Router pages](apps/web/src/app) are the current inventory. The original proposal below is historical. Its checkboxes, feature counts, technologies and proposed routes do not indicate release status.
+
+| Area | Available in the web source |
+| --- | --- |
+| Shopping | Browse and search filters, visual search, stores, trending and recommended products, product reviews and add-ons, favourites, cart suggestions and Pinkie chat |
+| Orders and wallet | Wallet and mobile money checkout, points, payment recovery, pending orders, tracking, returns, reviews, top-ups, saved accounts and withdrawals |
+| Account and communication | Profile editing, theme and consent settings, account deletion, notifications, messages, blocking, reporting and dispute cases |
+| Seller workspace | Listing creation and editing, CSV draft import, fulfilment, packing slips, reviews, returns and payout information |
+| Staff portal | Role-specific dashboard, users, stores, listing review, categories, orders, transactions, escrow, promotions, pickup points and dispute decisions |
+
+The browser uses Clerk and Convex. Payment initiation depends on server configuration. Unknown payment outcomes retain a recovery record. A missing provider fee is shown as unknown. Conversation history is limited to the first 100 messages, and the web client leaves newer unseen messages unread. Browser push, dispute evidence uploads, and standalone admin analytics, reports and settings pages remain outside this implementation.
+
+This inventory describes source code only. Deployment, role-based browser checks and live payment verification are separate release steps.
+
+## Historical proposal
+
+### Overview
 
 A web application for the Gettitonline platform with full marketplace functionality (mirroring the mobile app) plus a comprehensive admin panel for platform management.
 

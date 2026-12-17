@@ -9,7 +9,7 @@ import {
   AlertDialogFooter,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { api, type Case, useSubmission } from "./shared";
+import { api, active, caseChanged, type Case, useSubmission } from "./shared";
 
 const choices = {
   received_item: "I received the item",
@@ -21,11 +21,13 @@ type Choice = keyof typeof choices;
 
 export function BuyerDecision({ dispute: d }: { dispute: Case }) {
   const submission = useSubmission();
+  const available = active(d) && !d.resolution;
+  if (!available && !submission.notice) return null;
   return (
     <div className="grid gap-2 border-t pt-4">
-      <h2 className="font-semibold">Resolve dispute</h2>
+      {available && <h2 className="font-semibold">Resolve dispute</h2>}
       {submission.notice && <p role="status">{submission.notice}</p>}
-      <DecisionControls key={JSON.stringify([d.status, d.moderatorId])} dispute={d} submission={submission} />
+      {available && <DecisionControls key={JSON.stringify([d.status, d.moderatorId])} dispute={d} submission={submission} />}
     </div>
   );
 }
@@ -40,8 +42,11 @@ function DecisionControls({
   const resolve = useMutation(api.disputes.buyerResolveDispute);
   const [decision, setDecision] = useState<{ choice: Choice } | null>(null);
   const pending = useRef(decision);
+  const { busy, run, setNotice } = submission;
+  const notify = useRef(setNotice);
   useLayoutEffect(
     () => () => {
+      if (pending.current) notify.current(caseChanged);
       pending.current = null;
     },
     [],
@@ -51,7 +56,6 @@ function DecisionControls({
     pending.current = value ? { choice: value } : null;
     setDecision(pending.current);
   }
-  const { busy, run, setNotice } = submission;
   const failure = "Resolution not confirmed. Check the case or contact support.";
   function confirm() {
     if (!choice || pending.current !== decision) return;

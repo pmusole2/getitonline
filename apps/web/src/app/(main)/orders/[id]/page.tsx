@@ -515,19 +515,22 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     (!isBuyer && !canFulfil && user.role !== "admin")
   ) {
     return (
-      <div className="container flex flex-col items-center justify-center py-16">
-        <Package className="h-16 w-16 text-muted-foreground" />
-        <h1 className="mt-4 text-2xl font-bold">Order Not Found</h1>
-        <p className="mt-2 text-muted-foreground">
-          This order doesn&apos;t exist or you don&apos;t have access to it
+      <div role="alert" className="container space-y-4 py-16 text-center">
+        <h1 className="text-2xl font-bold">
+          We couldn&apos;t show this order.
+        </h1>
+        <p>
+          It may not exist, you may not have access, or the connection failed.
         </p>
-        <Button asChild className="mt-6">
+        <Button onClick={() => window.location.reload()}>Try again</Button>{" "}
+        <Button asChild variant="outline">
           <Link href={ROUTES.ORDERS}>Back to Orders</Link>
         </Button>
       </div>
     );
   }
 
+  const adminView = user.role === "admin" && !isBuyer && !canFulfil;
   const statusConfig = STATUS_CONFIG[order.status as OrderStatus];
   const StatusIcon = statusConfig?.icon || Package;
 
@@ -558,9 +561,19 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           <BreadcrumbSeparator />
           <BreadcrumbItem>
             <BreadcrumbLink
-              href={isBuyer ? ROUTES.ORDERS : ROUTES.SELLER_ORDERS}
+              href={
+                isBuyer
+                  ? ROUTES.ORDERS
+                  : adminView
+                    ? ROUTES.ADMIN_ORDERS
+                    : ROUTES.SELLER_ORDERS
+              }
             >
-              {isBuyer ? "My Orders" : "Seller Orders"}
+              {isBuyer
+                ? "My Orders"
+                : adminView
+                  ? "Admin Orders"
+                  : "Seller Orders"}
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />

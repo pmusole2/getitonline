@@ -2966,6 +2966,7 @@ for (const [code, collection, message] of [
       assert.equal(db.tables.paymentOperations.length, 0);
       assert.equal(rig.storage.values.size, 0);
       assert.match(rig.view().error ?? "", message);
+      assert.equal(rig.view().errorCode, code);
       if (code === "evidence_review") {
         assert.equal(rig.view().canApprove, false);
       }
@@ -2984,6 +2985,64 @@ for (const [code, collection, message] of [
   });
 }
 
+for (const hold of [false, true]) {
+  test(`Check status requires a recorded refusal, empty storage and no unresolved hold (hold: ${hold})`, async () => {
+    const rig = hookRig();
+    const response = deferred<unknown>();
+    rig.implementations.set(PURCHASE, () => response.promise);
+    try {
+      await rig.render();
+      await rig.approve();
+      let sent!: Promise<void>;
+      await act(async () => {
+        sent = rig.view().submit();
+      });
+      await rig.render({ owner: null });
+      await rig.render({ owner: OWNER });
+      assert.ok(rig.view().retained);
+      const original = rig.storage.values.get(KEY)!;
+      rig.storage.values.delete(KEY);
+      await act(async () => rig.view().refresh());
+      assert.ok(
+        rig.view().retained,
+        "empty storage without a refusal is not proof",
+      );
+      rig.storage.values.set(KEY, original);
+      response.reject(new ConvexError({ code: "wallet_frozen" }));
+      await sent;
+      assert.equal(rig.storage.values.has(KEY), false);
+      rig.storage.values.set(KEY, RAW);
+      await act(async () => rig.view().refresh());
+      assert.ok(rig.view().retained);
+      if (hold) {
+        // A second recovery sees the original token, loses proof after removal
+        // and cannot restore storage. The recorded refusal must not clear that hold.
+        rig.storage.values.set(KEY, original);
+        const proof = success(rig.view().retained!.record.requestId);
+        rig.implementations.set(REFRESH, () => proof);
+        let reads = 0;
+        rig.implementations.set(STATUS, () => (++reads === 1 ? proof : null));
+        rig.storage.setItem = () => {
+          throw Error("storage unavailable");
+        };
+        await act(async () => rig.view().refresh());
+        assert.equal(reads, 2);
+        assert.equal(rig.storage.values.has(KEY), false);
+        rig.implementations.set(REFRESH, () => null);
+        await act(async () => rig.view().refresh());
+        assert.equal(rig.view().retained?.raw, original);
+        return;
+      }
+      rig.storage.values.delete(KEY);
+      await act(async () => rig.view().refresh());
+      assert.equal(rig.view().retained, null);
+      assert.equal(rig.view().errorCode, "wallet_frozen");
+      assert.match(rig.view().error ?? "", /frozen/i);
+    } finally {
+      await rig.mounted.unmount();
+    }
+  });
+}
 for (const newer of [false, true]) {
   test(`late denial after unmount clears only the original raw record (replaced: ${newer})`, async () => {
     const rig = hookRig();

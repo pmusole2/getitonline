@@ -30,7 +30,7 @@ function setup() {
     signOut: async (_callback: unknown, { sessionId }: { sessionId: string }) => {
       calls.push(sessionId);
     },
-    verify: async () => {},
+    verify: async (): Promise<string | void> => {},
   };
   const user = { clerkId: "a", preferences: { themeMode: "dark" } };
   controls.queries = { "users.getUserByClerkId": user };
@@ -50,7 +50,8 @@ function setup() {
         useClerk: () => clerk,
         useAuth: () => ({ userId: clerk.user.id, isLoaded: true }),
         useReverification: (fn: (session: string) => Promise<string>) => async (session: string) => {
-          await clerk.verify();
+          const result = await clerk.verify();
+          if (result !== undefined) return result;
           return fn(session);
         },
       },
@@ -93,10 +94,12 @@ test("delete only on confirmation, once, with cleanup after success", async (t) 
 });
 
 test("cancelled verification, switched identity and Clerk rejection never report success", async () => {
-  for (const outcome of ["cancel", "switch", "fail"]) {
+  for (const outcome of ["cancel", "switch", "session", "unexpected", "fail"]) {
     const { clerk, calls, confirm, deletion } = setup();
     clerk.verify = async () => {
       if (outcome === "cancel") throw "cancel";
+      if (outcome === "session") clerk.session.id = "new";
+      if (outcome === "unexpected") return "unknown";
       if (outcome === "switch") clerk.user.id = "b";
     };
     clerk.user.delete = async () => {
@@ -105,7 +108,11 @@ test("cancelled verification, switched identity and Clerk rejection never report
     };
     await confirm()();
     assert.deepEqual(calls, outcome === "fail" ? ["attempt"] : []);
-    if (outcome !== "cancel") assert.match(textOf(deletion()), /Sign in again/);
+    const result = deletion();
+    if (outcome === "cancel") {
+      assert.doesNotMatch(textOf(result), /Sign in again|Unable to delete/);
+      assert.equal(findNodes(result, (n) => n.props.open === true).length, 0);
+    } else assert.match(textOf(result), /Sign in again/);
   }
 });
 
