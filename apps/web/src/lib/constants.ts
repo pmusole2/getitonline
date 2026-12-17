@@ -109,6 +109,9 @@ export const ROUTES = {
   // Protected - Shopping
   CART: "/cart",
   CHECKOUT: "/checkout",
+  DISPUTES: "/disputes",
+  DISPUTE: (id: string) => `/disputes/${id}`,
+  NEW_DISPUTE: (id: string) => `/disputes/new?orderId=${encodeURIComponent(id)}`,
   ORDERS: "/orders",
   ORDER: (id: string) => `/orders/${id}`,
   ORDER_DETAIL: (id: string) => `/orders/${id}`,
