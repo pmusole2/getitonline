@@ -44,6 +44,7 @@ const PAGES = [
     queries: [
       "promotions.listPromoCodesForAdmin",
       "promotions.listPromotionBannersForAdmin",
+      "promotions.listPromotionsForAdmin",
       "notifications.listNotificationCampaignsForAdmin",
       "categories.getParentCategories",
     ],
@@ -98,6 +99,7 @@ function open(path: string, initial: Props = {}) {
     }),
     "promotions.listPromoCodesForAdmin": [],
     "promotions.listPromotionBannersForAdmin": [],
+    "promotions.listPromotionsForAdmin": [],
     "notifications.listNotificationCampaignsForAdmin": [],
     "categories.getParentCategories": [],
     "vendors.listVendorStoresForAdmin": {
