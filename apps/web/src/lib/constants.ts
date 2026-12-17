@@ -128,6 +128,9 @@ export const ROUTES = {
 
   // Admin
   ADMIN_DASHBOARD: "/admin",
+  ADMIN_ORDERS: "/admin/orders",
+  ADMIN_TRANSACTIONS: "/admin/transactions",
+  ADMIN_ESCROW: "/admin/escrow",
   ADMIN_USERS: "/admin/users",
   ADMIN_VENDOR_APPLICATIONS: "/admin/vendors",
   ADMIN_PRODUCTS: "/admin/products",

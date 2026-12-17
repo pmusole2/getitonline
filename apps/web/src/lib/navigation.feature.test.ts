@@ -86,6 +86,9 @@ test("sidebar logo, menu and store link match the staff role", () => {
   assert.deepEqual(links("admin"), [
     "/admin",
     "/admin",
+    "/admin/orders",
+    "/admin/transactions",
+    "/admin/escrow",
     "/admin/users",
     "/admin/vendors",
     queue,
