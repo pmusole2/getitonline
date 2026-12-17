@@ -131,7 +131,7 @@ const retirementHolds = new Map<string, RetirementHold>();
 // the initiating page finishes removing it after a definitive rejection.
 const lateDenials = new Map<
   string,
-  { raw: string; reason: string; review: boolean }
+  { raw: string; reason: string; code?: string }
 >();
 
 interface View {
@@ -140,6 +140,7 @@ interface View {
   busy: boolean;
   retained: Retained | null;
   error: string | null;
+  errorCode?: string;
   completed?: CheckoutRecord;
   reviewOrderId?: string;
   outcome: "idle" | "held" | "success" | "mismatch";
@@ -381,7 +382,13 @@ export function useWalletCheckout(
     (target: Session, patch: Partial<View>): void => {
       if (current(target)) {
         setView((previous) =>
-          current(target) ? { ...previous, ...patch } : previous,
+          current(target)
+            ? {
+                ...previous,
+                ...("error" in patch && { errorCode: undefined }),
+                ...patch,
+              }
+            : previous,
         );
       }
     },
@@ -817,7 +824,7 @@ export function useWalletCheckout(
       // navigation, remove only this exact value under its original owner key.
       const releaseDenied = async (
         reason: string,
-        review = false,
+        code?: string,
       ): Promise<boolean> => {
         if ((await storage.getItem(key)) !== retained.raw) {
           throw new Error("Checkout identity changed");
@@ -827,7 +834,7 @@ export function useWalletCheckout(
           throw new Error("Checkout removal not confirmed");
         }
         if (!owns(target, work, retained)) {
-          lateDenials.set(key, { raw: retained.raw, reason, review });
+          lateDenials.set(key, { raw: retained.raw, reason, code });
           return false;
         }
         target.retained = null;
@@ -852,14 +859,16 @@ export function useWalletCheckout(
         if (!reason) {
           throw error;
         }
-        const review =
-          error instanceof ConvexError &&
-          error.data?.code === "evidence_review";
-        if (await releaseDenied(reason, review)) {
+        const code =
+          error instanceof ConvexError ? error.data?.code : undefined;
+        if (await releaseDenied(reason, code)) {
           publish(target, {
             outcome: "idle",
             error: reason,
-            ...(review ? { reviewOrderId: record.orderId } : {}),
+            errorCode: code,
+            ...(code === "evidence_review"
+              ? { reviewOrderId: record.orderId }
+              : {}),
           });
         }
         return;
@@ -987,7 +996,8 @@ export function useWalletCheckout(
             status: undefined,
             outcome: "idle",
             error: denial.reason,
-            ...(denial.review
+            errorCode: denial.code,
+            ...(denial.code === "evidence_review"
               ? { reviewOrderId: retained.record.orderId }
               : {}),
           });

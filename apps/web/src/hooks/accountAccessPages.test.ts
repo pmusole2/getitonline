@@ -83,7 +83,7 @@ const PAGES: readonly PageCase[] = [
     absent: {
       query: "orders.getOrder",
       value: null,
-      expect: "Order Not Found",
+      expect: "We couldn't show this order.",
     },
     signedOutCopy: "Please sign in to view this order",
   },

@@ -496,16 +496,6 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     return <OrderDetailSkeleton />;
   }
 
-  if (result instanceof Error && result.message !== "Unauthorized") {
-    return (
-      <div role="alert" className="container space-y-4 py-16 text-center">
-        <h1 className="text-2xl font-bold">Unable to load this order</h1>
-        <p>Check your connection and account access, then try again.</p>
-        <Button onClick={() => window.location.reload()}>Try again</Button>
-      </div>
-    );
-  }
-
   const isBuyer = order?.buyerId === user._id;
   const owner = order?.sellerId === user._id;
   if (
@@ -525,13 +515,15 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
     (!isBuyer && !canFulfil && user.role !== "admin")
   ) {
     return (
-      <div className="container flex flex-col items-center justify-center py-16">
-        <Package className="h-16 w-16 text-muted-foreground" />
-        <h1 className="mt-4 text-2xl font-bold">Order Not Found</h1>
-        <p className="mt-2 text-muted-foreground">
-          This order doesn&apos;t exist or you don&apos;t have access to it
+      <div role="alert" className="container space-y-4 py-16 text-center">
+        <h1 className="text-2xl font-bold">
+          We couldn&apos;t show this order.
+        </h1>
+        <p>
+          It may not exist, you may not have access, or the connection failed.
         </p>
-        <Button asChild className="mt-6">
+        <Button onClick={() => window.location.reload()}>Try again</Button>{" "}
+        <Button asChild variant="outline">
           <Link href={ROUTES.ORDERS}>Back to Orders</Link>
         </Button>
       </div>
