@@ -7,6 +7,7 @@ import * as checkoutCollection from './checkoutCollection';
 import * as checkoutQuote from './checkoutQuote';
 import * as escrowModule from './escrow';
 import * as disputesModule from './disputes';
+import * as deliveryModule from './delivery';
 import * as ordersModule from './orders';
 import { validateCheckoutAccounting } from './lib/checkoutSettlement';
 import { requireWalletFundingProof } from './lib/fundingProof';
@@ -2978,4 +2979,117 @@ for (const source of ['wallet', 'checkout'] as const) {
       assert.equal(record(summary.review).unprovenEscrows, 1);
     });
   }
+}
+
+async function receivedReturn(source: Source = 'wallet') {
+  const f = await fund(source);
+  const { buyerId, sellerId, _id: orderId } = f.order;
+  const returnRequestId = await f.db.insert('returnRequests', { buyerId, sellerId, orderId, status: 'received' });
+  const review = async (status = 'refunded', resolution?: Record<string, unknown>, actor = 'seller') =>
+    record(
+      await invokeFakeFunction(deliveryModule.reviewReturnRequest, createCtx(f.db, actor), {
+        returnRequestId,
+        status,
+        resolution,
+      }),
+    );
+  return { ...f, review, request: row(f.db, 'returnRequests', returnRequestId) };
+}
+
+test('return refund credits the buyer before reporting refunded', async () => {
+  const f = await receivedReturn();
+  const stock = structuredClone(f.db.tables.products);
+  const notices = f.db.tables.notifications?.length ?? 0;
+  const result = await f.review();
+  assert.equal(result.status, 'refunded');
+  assert.equal(row(f.db, 'wallets', 'wallets|buyer').balance, 1000);
+  assert.equal(result.accountingOutcome, 'applied');
+  assert.equal(record(f.request.resolution).amount, 105);
+  assert.equal(f.order.status, 'cancelled');
+  assert.equal(f.escrow.status, 'refunded');
+  assert.equal(f.db.tables.notifications?.length, notices + 1);
+  assert.deepEqual(f.db.tables.products, stock);
+  const once = structuredClone(f.db.tables);
+  assert.equal((await f.review()).accountingOutcome, 'applied');
+  await assert.rejects(f.review('closed'), /transition/);
+  await assert.rejects(completeVia(f, 'complete'), /delivered/);
+  assert.deepEqual(f.db.tables, once);
+});
+
+test('partial return pays the remainder once and completes the order', async () => {
+  const f = await receivedReturn('checkout');
+  const resolution = { type: 'refund', amount: 20 };
+  assert.equal((await f.review('refunded', resolution, 'reviewer')).accountingOutcome, 'applied');
+  assert.equal(f.order.status, 'completed');
+  assert.equal(f.escrow.status, 'partially_refunded');
+  assert.equal(record(f.request.resolution).amount, 20);
+  assert.equal(row(f.db, 'wallets', 'wallets|buyer').balance, 1020);
+  assert.equal(row(f.db, 'wallets', 'wallets|seller').balance, 90);
+  const once = structuredClone(f.db.tables);
+  await assert.rejects(f.review(), /conflict/);
+  await assert.rejects(completeVia(f, 'complete'), /delivered/);
+  assert.deepEqual(f.db.tables, once);
+});
+
+test('return review saves only the pending approval', async () => {
+  const f = await receivedReturn();
+  await f.db.delete('users|buyer');
+  const before = business(f.db);
+  const result = await f.review();
+  assert.equal(result.accountingOutcome, 'review');
+  assert.equal(result.status, 'received');
+  assert.equal(record(proof(f).state).kind, 'pending');
+  assert.deepEqual(business(f.db), before);
+});
+
+test('return refund rejects bad amounts, conflicting resolutions and outsiders without writes', async () => {
+  const f = await receivedReturn();
+  const before = structuredClone(f.db.tables);
+  await assert.rejects(f.review('refunded', undefined, 'other'), /Unauthorized/);
+  for (const amount of [0, -1, 105.01, 1.001, NaN, Infinity]) {
+    await assert.rejects(f.review('refunded', { type: 'refund', amount }), /Invalid refund amount/);
+  }
+  await assert.rejects(f.review('refunded', { type: 'replacement' }), /resolution/);
+  await assert.rejects(f.review('closed', { type: 'refund' }), /resolution/);
+  assert.deepEqual(f.db.tables, before);
+});
+
+test('only a received return may be refunded, including protection against legacy markers', async () => {
+  const f = await receivedReturn();
+  for (const status of ['requested', 'approved', 'in_transit', 'rejected', 'closed', 'refunded']) {
+    f.request.status = status;
+    const before = structuredClone(f.db.tables);
+    await assert.rejects(f.review(), /transition|support/);
+    assert.deepEqual(f.db.tables, before);
+  }
+});
+
+for (const issue of ['completed', 'released', 'disputed', 'linked dispute', 'missing', 'duplicate', 'mismatch']) {
+  test(`return refuses ${issue} order or escrow without writes`, async () => {
+    const f = await receivedReturn();
+    if (issue === 'completed') {
+      await completeVia(f, 'complete');
+    }
+    if (issue === 'released') {
+      f.escrow.status = 'released';
+    }
+    if (issue === 'linked dispute') {
+      await f.db.insert('disputes', { orderId: f.order._id, status: 'open' });
+    }
+    if (issue === 'disputed') {
+      f.order.status = 'disputed';
+    }
+    if (issue === 'missing') {
+      await f.db.delete(str(f.escrow._id));
+    }
+    if (issue === 'duplicate') {
+      f.db.tables.escrow?.push({ ...f.escrow, _id: 'escrow|duplicate' });
+    }
+    if (issue === 'mismatch') {
+      f.request.buyerId = 'users|other';
+    }
+    const before = structuredClone(f.db.tables);
+    await assert.rejects(f.review(), /support/);
+    assert.deepEqual(f.db.tables, before);
+  });
 }
