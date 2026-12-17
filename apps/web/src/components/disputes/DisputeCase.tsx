@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { formatZMW } from "@gettitonline/shared";
@@ -23,6 +24,7 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
   const buyer = d.buyerId === user._id;
   const seller = d.sellerId === user._id || store?.companySellerUserId === d.sellerId;
   if (!buyer && !seller && !isReviewerRole(user.role)) return <p>Dispute unavailable.</p>;
+  const images = d.evidence?.filter((item) => item.type === "image" && /^https:\/\//i.test(item.url));
   const resolution = d.resolution;
   return (
     <>
@@ -42,11 +44,32 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
             {categories[d.category]} · {new Date(d.createdAt).toLocaleDateString()}
           </h2>
           <p className="whitespace-pre-wrap">{d.description}</p>
+          {!!images?.length && (
+            <div className="space-y-2">
+              <h2 className="font-semibold">Evidence ({images.length})</h2>
+              {images.map(({ url }, index) => (
+                <Image
+                  key={index}
+                  unoptimized
+                  referrerPolicy="no-referrer"
+                  src={url}
+                  alt={`Dispute evidence ${index + 1}`}
+                  width={640}
+                  height={480}
+                  className="h-auto w-full rounded-md"
+                />
+              ))}
+            </div>
+          )}
           <div className="space-y-2 border-t pt-4 text-sm">
             <p>
-              {d.order
-                ? `Order #${d.order.orderNumber} · ${formatZMW(d.order.totalAmount)}`
-                : "Order unavailable"}
+              {d.order ? (
+                <Link href={ROUTES.ORDER(d.orderId)} className="underline">
+                  Order #{d.order.orderNumber} · {formatZMW(d.order.totalAmount)}
+                </Link>
+              ) : (
+                "Order unavailable"
+              )}
             </p>
             <p>Buyer · {nameOf(d.buyer)}</p>
             <p>Seller · {nameOf(d.seller)}</p>
@@ -61,9 +84,7 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
               <p className="whitespace-pre-wrap">{resolution.notes}</p>
             </div>
           )}
-          {buyer && active(d) && !resolution && (
-            <BuyerDecision key={JSON.stringify([d.status, d.moderatorId])} dispute={d} />
-          )}
+          {buyer && active(d) && !resolution && <BuyerDecision dispute={d} />}
         </section>
         <DisputeChat dispute={d} userId={user._id} />
       </div>

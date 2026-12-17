@@ -93,12 +93,14 @@ test("one buyer decision, accounting review never claims release", async () => {
   assert.ok(pressButton(render(), "Withdraw dispute", "onClick"));
   const dialog = render();
   assert.match(textOf(dialog), /release of your payment/);
+  assert.match(textOf(dialog), /completes the order/);
   for (let i = 0; i < 2; i++) assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
   await settle();
   assert.deepEqual(
     controls.calls.map((c) => c.name),
     ["mutation:disputes.buyerResolveDispute"],
   );
+  controls.queries["disputes.getDispute"] = { ...dispute, status: "moderator_review", moderatorId: "mod" };
   assert.match(textOf(render()), /Accounting needs review/);
   assert.doesNotMatch(textOf(render()), /Payment released/);
 });
@@ -129,14 +131,33 @@ test("stale confirmations expire, chat retries retain text, account switches hid
   assert.ok(controls.queryCalls.every((c) => !c.name.startsWith("ai")));
 });
 
-test("a refund agreement is pending and a consumed confirmation cannot run again", async () => {
-  const { controls, render, settle, dispute } = setup();
-  controls.mutations["disputes.buyerResolveDispute"] = async () => ({ ...dispute, status: "in_discussion" });
-  assert.ok(pressButton(render(), "We agreed on a refund", "onClick"));
+for (const status of ["open", "moderator_review"]) {
+  test(`refund agreement from ${status} survives the live update and cannot be replayed`, async () => {
+    const { controls, render, settle, dispute } = setup();
+    dispute.status = status;
+    controls.mutations["disputes.buyerResolveDispute"] = async () => {
+      const updated = { ...dispute, status: "in_discussion" };
+      controls.queries["disputes.getDispute"] = updated;
+      render();
+      return updated;
+    };
+    assert.ok(pressButton(render(), "We agreed on a refund", "onClick"));
+    const dialog = render();
+    assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
+    await settle();
+    assert.match(textOf(render()), /No refund is confirmed yet/);
+    assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
+    assert.equal(controls.calls.length, 1);
+  });
+}
+
+test("a moderator change alone retires a pending release", () => {
+  const { controls, render, dispute } = setup();
+  dispute.status = "moderator_review";
+  assert.ok(pressButton(render(), "Withdraw dispute", "onClick"));
   const dialog = render();
+  controls.queries["disputes.getDispute"] = { ...dispute, moderatorId: "mod" };
+  render();
   assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
-  await settle();
-  assert.match(textOf(render()), /No refund is confirmed yet/);
-  assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
-  assert.equal(controls.calls.length, 1);
+  assert.equal(controls.calls.length, 0);
 });

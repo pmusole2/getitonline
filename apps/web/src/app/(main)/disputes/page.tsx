@@ -1,5 +1,6 @@
 "use client";
 
+import { formatZMW } from "@gettitonline/shared";
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "convex/react";
@@ -49,7 +50,8 @@ function List({ id }: { id: Case["buyerId"] }) {
               <div>
                 <h2 className="font-semibold">{d.title}</h2>
                 <p className="text-sm text-muted-foreground">
-                  #{d.order?.orderNumber} · {nameOf("buyer" in d ? d.buyer : d.seller)}
+                  {d.order && `#${d.order.orderNumber} · ${formatZMW(d.order.totalAmount)} · `}
+                  {nameOf("buyer" in d ? d.buyer : d.seller)}
                 </p>
               </div>
               <span className="text-sm">{new Date(d.createdAt).toLocaleDateString()}</span>

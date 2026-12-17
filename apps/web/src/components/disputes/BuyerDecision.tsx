@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import {
   AlertDialog,
@@ -20,15 +20,38 @@ const choices = {
 type Choice = keyof typeof choices;
 
 export function BuyerDecision({ dispute: d }: { dispute: Case }) {
+  const submission = useSubmission();
+  return (
+    <div className="grid gap-2 border-t pt-4">
+      <h2 className="font-semibold">Resolve dispute</h2>
+      {submission.notice && <p role="status">{submission.notice}</p>}
+      <DecisionControls key={JSON.stringify([d.status, d.moderatorId])} dispute={d} submission={submission} />
+    </div>
+  );
+}
+
+function DecisionControls({
+  dispute: d,
+  submission,
+}: {
+  dispute: Case;
+  submission: ReturnType<typeof useSubmission>;
+}) {
   const resolve = useMutation(api.disputes.buyerResolveDispute);
   const [decision, setDecision] = useState<{ choice: Choice } | null>(null);
   const pending = useRef(decision);
+  useLayoutEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [],
+  );
   const choice = decision?.choice;
   function choose(value: Choice | null) {
     pending.current = value ? { choice: value } : null;
     setDecision(pending.current);
   }
-  const { busy, run, notice, setNotice } = useSubmission();
+  const { busy, run, setNotice } = submission;
   const failure = "Resolution not confirmed. Check the case or contact support.";
   function confirm() {
     if (!choice || pending.current !== decision) return;
@@ -68,9 +91,7 @@ export function BuyerDecision({ dispute: d }: { dispute: Case }) {
     }, failure);
   }
   return (
-    <div className="grid gap-2 border-t pt-4">
-      <h2 className="font-semibold">Resolve dispute</h2>
-      {notice && !choice && <p role="status">{notice}</p>}
+    <>
       {(Object.keys(choices) as Choice[]).map((key) => (
         <Button
           key={key}
@@ -95,7 +116,7 @@ export function BuyerDecision({ dispute: d }: { dispute: Case }) {
           <AlertDialogDescription>
             {choice === "agreed_refund"
               ? "Support must process this agreement before any refund is credited to your marketplace wallet. This does not issue a refund."
-              : "This requests release of your payment to the seller and resolves the dispute if applied. Accounting may require review."}
+              : "This requests release of your payment to the seller and, if applied, completes the order and resolves the dispute. Accounting may require review."}
           </AlertDialogDescription>
 
           <AlertDialogFooter>
@@ -106,6 +127,6 @@ export function BuyerDecision({ dispute: d }: { dispute: Case }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }

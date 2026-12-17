@@ -971,8 +971,7 @@ function OrderDisputeLink({
   const dispute = useQuery(api.disputes.getDisputeByOrder, { orderId });
   if (
     dispute === undefined ||
-    (!dispute &&
-      !["paid", "processing", "shipped", "delivered"].includes(status))
+    (!dispute && !["shipped", "delivered"].includes(status))
   ) {
     return null;
   }
