@@ -24,6 +24,8 @@ interface PendingAction {
 export function useAiConsentGate(subject: AiSubject) {
   const [pending, setPending] = useState<PendingAction | null>(null);
 
+  // Radix keeps the content mounted during dismissal. Keep its wording until the next prompt.
+  const [disclosure, setDisclosure] = useState<AiConsentFeature>("image_search");
   const runWithConsent = useCallback(
     async (
       feature: AiConsentFeature,
@@ -34,6 +36,7 @@ export function useAiConsentGate(subject: AiSubject) {
         await run();
         return;
       }
+      setDisclosure(feature);
       setPending({ feature, subject, run, onDecline });
     },
     [subject],
@@ -56,7 +59,7 @@ export function useAiConsentGate(subject: AiSubject) {
   const consentDialog = (
     <AiConsentDialog
       open={pending?.subject === subject}
-      feature={pending?.feature ?? "image_search"}
+      feature={disclosure}
       onAccept={() => {
         // The action reports its own failures. This only keeps the discarded promise from rejecting.
         accept().catch(() => undefined);
