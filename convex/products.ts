@@ -463,14 +463,31 @@ export async function canViewerSeeProduct(ctx: ReaderCtx, product: ProductDoc, v
   return await isProductPublic(ctx, product);
 }
 
-async function enrichProduct(ctx: ReaderCtx, product: ProductDoc) {
+// Public discovery lists omit review data for everyone. Only pass a verified session user here.
+function productForViewer(product: ProductDoc, viewer: Doc<"users"> | null = null): ProductDoc {
+  if (canViewerInspectProduct(product, viewer)) {
+    return product;
+  }
+
+  const {
+    reviewNotes: _notes,
+    reviewedByUserId: _reviewer,
+    aiModerationStatus: _status,
+    aiModerationSummary: _summary,
+    aiModerationFlags: _flags,
+    ...publicProduct
+  } = product;
+  return publicProduct;
+}
+
+async function enrichProduct(ctx: ReaderCtx, product: ProductDoc, viewer: Doc<"users"> | null) {
   const seller = await buildSellerPublicProfile(ctx, product.sellerId);
   const category = await ctx.db.get(product.categoryId);
   const subcategory = product.subcategoryId ? await ctx.db.get(product.subcategoryId) : null;
   const classification = product.classificationId ? await ctx.db.get(product.classificationId) : null;
 
   return {
-    ...product,
+    ...productForViewer(product, viewer),
     seller,
     category,
     subcategory,
@@ -581,7 +598,7 @@ export const getProduct = query({
       return null;
     }
 
-    return await enrichProduct(ctx, product);
+    return await enrichProduct(ctx, product, viewer);
   },
 });
 
@@ -609,7 +626,7 @@ export const getProductsBySeller = query({
           if (!isPublic && !canInspectHidden) {
             return null;
           }
-          return product;
+          return productForViewer(product, viewer);
         })
       )
     ).filter((product) => product !== null);
@@ -656,7 +673,7 @@ export const getProductsByCategory = query({
       await Promise.all(products.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    const items = visibleProducts.slice(0, limit);
+    const items = visibleProducts.slice(0, limit).map((product) => productForViewer(product));
     const hasMore = visibleProducts.length > limit;
     const lastItem = items[items.length - 1];
 
@@ -688,7 +705,7 @@ export const getProductsBySubcategory = query({
       await Promise.all(products.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    return visibleProducts.slice(0, limit);
+    return visibleProducts.slice(0, limit).map((product) => productForViewer(product));
   },
 });
 
@@ -712,7 +729,7 @@ export const getProductsByClassification = query({
       await Promise.all(products.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    return visibleProducts.slice(0, limit);
+    return visibleProducts.slice(0, limit).map((product) => productForViewer(product));
   },
 });
 
@@ -747,7 +764,7 @@ export const getProductsByBrand = query({
       )
     ).filter((product) => product !== null);
 
-    return visibleProducts.slice(0, limit);
+    return visibleProducts.slice(0, limit).map((product) => productForViewer(product));
   },
 });
 
@@ -801,7 +818,7 @@ export const searchProducts = query({
       await Promise.all(results.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    return visibleProducts.slice(0, limit);
+    return visibleProducts.slice(0, limit).map((product) => productForViewer(product));
   },
 });
 
@@ -821,7 +838,7 @@ export const getRecentProducts = query({
       await Promise.all(products.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    return visibleProducts.slice(0, limit);
+    return visibleProducts.slice(0, limit).map((product) => productForViewer(product));
   },
 });
 
@@ -840,7 +857,10 @@ export const getPopularProducts = query({
       await Promise.all(products.map(async (product) => ((await isProductPublic(ctx, product)) ? product : null)))
     ).filter((product) => product !== null);
 
-    return visibleProducts.sort((left, right) => right.views - left.views).slice(0, limit);
+    return visibleProducts
+      .sort((left, right) => right.views - left.views)
+      .slice(0, limit)
+      .map((product) => productForViewer(product));
   },
 });
 
@@ -992,7 +1012,7 @@ export const getPendingReviewListings = query({
     status: v.optional(v.union(v.literal("pending_review"), v.literal("changes_requested"))),
   },
   handler: async (ctx, args) => {
-    await ensureReviewerActor(ctx);
+    const reviewer = await ensureReviewerActor(ctx);
     const status = args.status ?? "pending_review";
 
     const products = await ctx.db
@@ -1001,7 +1021,7 @@ export const getPendingReviewListings = query({
       .order("desc")
       .collect();
 
-    return await Promise.all(products.map(async (product) => enrichProduct(ctx, product)));
+    return await Promise.all(products.map(async (product) => enrichProduct(ctx, product, reviewer)));
   },
 });
 
@@ -1370,7 +1390,9 @@ export const getProductsByIds = query({
       await Promise.all(
         products.map(async (product) => (product && (await isProductPublic(ctx, product)) ? product : null))
       )
-    ).filter((product) => product !== null);
+    )
+      .filter((product) => product !== null)
+      .map((product) => productForViewer(product));
   },
 });
 
@@ -1413,6 +1435,9 @@ export const getProductsByCategories = query({
       return true;
     });
 
-    return uniqueProducts.sort(() => Math.random() - 0.5).slice(0, limit);
+    return uniqueProducts
+      .sort(() => Math.random() - 0.5)
+      .slice(0, limit)
+      .map((product) => productForViewer(product));
   },
 });
