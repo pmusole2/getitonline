@@ -54,11 +54,14 @@ function SellerContent({ user, view }: View & { user: AccountUser }) {
 
 function ReturnContents({request}: {request: Doc<"returnRequests">}) {
   const order = useQuery(api.orders.getOrder, {orderId:request.orderId});
-  return <RequestedItems request={request} order={order} />;
+  return <>
+    {order && <p className="text-sm">Order #{order.orderNumber}</p>}
+    <RequestedItems request={request} order={order} />
+  </>;
 }
 
-function Returns({ sellerId }: Seller) {
-  const requests = useQuery(api.delivery.getReturnRequests, {})?.filter((r) => r.sellerId === sellerId);
+export function Returns({ sellerId, moderator }: { sellerId?: Seller["sellerId"]; moderator?: boolean }) {
+  const requests = useQuery(api.delivery.getReturnRequests, {})?.filter((r) => !sellerId || r.sellerId === sellerId);
   if (!requests) return <p>Loading returns…</p>;
   if (!requests.length) return <p>No return requests yet.</p>;
   return requests.map((request) => (
@@ -66,10 +69,10 @@ function Returns({ sellerId }: Seller) {
       <div className="min-w-0 flex-1 basis-64 space-y-2 break-words">
         <h2 className="font-semibold capitalize">{request.reason.replaceAll("_", " ")}</h2>
         <p className="text-sm text-muted-foreground">
-          {request.status === "refunded" ? "Check order for refund confirmation" : request.status.replaceAll("_", " ")} ·{" "}
-          <Link className="underline" href={ROUTES.ORDER(request.orderId)}>
+          {request.status === "refunded" ? "Check order for refund confirmation" : request.status.replaceAll("_", " ")}
+          {!moderator && <Link className="ml-2 underline" href={ROUTES.ORDER(request.orderId)}>
             View order
-          </Link>
+          </Link>}
         </p>
         <ReturnContents request={request} />
         <p>{request.description}</p>

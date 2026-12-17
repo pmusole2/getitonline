@@ -11,17 +11,22 @@ import {
   withFallback,
 } from "../../../../../tests/support/componentHarness";
 
-function setup(create = false) {
+import * as shared from "../../../../../packages/shared/src/index";
+import * as disputes from "../../../../../convex/disputes";
+import { createCtx, createDb, handlerOf } from "../../../../../tests/support/convexFakeDb";
+
+function setup(create = false, staff = false) {
   const src = fileURLToPath(new URL("../../", import.meta.url));
   const controls = createControls();
   controls.params = { id: "case" };
-  controls.auth = { _id: "buyer", role: "user" };
+  controls.auth = staff ? { _id: "mod", clerkId: "mod", role: "moderator" } : { _id: "buyer", role: "user" };
   const dispute = {
     _id: "case",
     buyerId: "buyer",
     sellerId: "seller",
     orderId: "order",
     escrowId: "escrow",
+    escrow: { grossAmount: 12.34, status: "disputed" },
     title: "Private case",
     status: "open",
     category: "other",
@@ -38,19 +43,25 @@ function setup(create = false) {
     controls,
     effects: true,
     aliases: { "@/": src },
+    packages: {
+      "@gettitonline/shared": withFallback({ ...shared }),
+      "@clerk/nextjs": withFallback({ useAuth: () => ({ userId: controls.auth._id }) }),
+    },
     files: {
       [resolve(src, "hooks/useAccountAccess.ts")]: {
         useAccountAccess: () => ({ status: "ready", user: controls.auth }),
       },
       ...Object.fromEntries(
-        ["button", "input", "textarea", "badge", "alert-dialog"].map((name) => [
+        ["button", "input", "textarea", "badge", "alert-dialog", "dialog"].map((name) => [
           resolve(src, "components/ui/" + name + ".tsx"),
           withFallback({}),
         ]),
       ),
     },
   });
-  const page = harness.load(resolve(src, "app/(main)/disputes/[id]/page.tsx")).default;
+  const page = harness.load(
+    resolve(src, staff ? "app/(admin)/admin/disputes/[id]/page.tsx" : "app/(main)/disputes/[id]/page.tsx"),
+  ).default;
   const form = harness.load(resolve(src, "components/disputes/CreateDispute.tsx")).CreateDispute;
   const render = () =>
     create ? harness.render(form, { buyerId: "buyer", orderId: "order" }).tree : harness.render(page).tree;
@@ -65,7 +76,18 @@ function setup(create = false) {
     submit({ preventDefault() {} });
     submit({ preventDefault() {} });
   }
-  return { controls, render, change, twice, dispute, settle: harness.settle };
+  const decision = harness.load(resolve(src, "components/disputes/StaffDecision.tsx")).refundDecision as (
+    type: string,
+    gross: number,
+    text: string,
+  ) => unknown;
+  const list = () =>
+    harness.render(
+      harness.load(
+        resolve(src, staff ? "app/(admin)/admin/disputes/page.tsx" : "app/(main)/disputes/page.tsx"),
+      ).default,
+    ).tree;
+  return { controls, render, list, change, twice, dispute, decision, settle: harness.settle };
 }
 
 test("create trims fields, submits once and navigates to the case", async () => {
@@ -160,4 +182,196 @@ test("a moderator change alone retires a pending release", () => {
   render();
   assert.ok(pressButton(dialog, "Confirm decision", "onClick"));
   assert.equal(controls.calls.length, 0);
+});
+
+test("catalog managers cannot use staff handlers with a supplied moderator id", async () => {
+  const db = createDb({
+    users: [{ _id: "users|catalog", clerkId: "catalog", role: "catalog_manager", isBanned: false }],
+  });
+  const ctx = createCtx(db, "catalog");
+  for (const fn of [
+    disputes.getOpenDisputes,
+    disputes.getModeratorDisputes,
+    disputes.assignModerator,
+    disputes.resolveDispute,
+  ]) {
+    await assert.rejects(
+      async () => handlerOf(fn)(ctx, { moderatorId: "users|mod", disputeId: "missing" }),
+      /Unauthorized|Forbidden|FORBIDDEN/,
+    );
+  }
+  const { controls, render } = setup(false, true);
+  controls.auth = { _id: "catalog", role: "catalog_manager" };
+  assert.match(textOf(render()), /Staff only/);
+  assert.equal(controls.queryCalls.length, 0);
+});
+
+test("partial refunds preserve cents up to and including gross, full and no refund omit amount", () => {
+  const { decision } = setup(false, true);
+  for (const input of ["0", "-1", "0.001", "1e1", "12.35", "NaN", ""]) {
+    assert.equal(decision("partial_refund", 12.34, input), null);
+  }
+  assert.equal(decision("partial_refund", 90071992547409.9, "90071992547409.87"), null);
+  for (const [type, amount] of [
+    ["partial_refund", "12.34"],
+    ["full_refund", "12.34"],
+    ["no_refund", "0.00"],
+  ]) {
+    assert.deepEqual(decision(type, 12.34, "12.34"), {
+      label: type.replace("_", " ").replace(/^./, (c) => c.toUpperCase()) + " · ZMW " + amount,
+      args: { resolutionType: type, ...(type === "partial_refund" ? { refundAmount: 12.34 } : {}) },
+    });
+  }
+});
+
+function confirmation() {
+  const fixture = setup(false, true);
+  const { change, render } = fixture;
+  change(1, "");
+  change(3, "0.29");
+  change(4, "Reviewed");
+  assert.ok(pressButton(render(), "Review decision", "onClick"));
+  const dialog = render();
+  assert.match(textOf(dialog), /Partial refund · ZMW 0.29/);
+  return { ...fixture, confirm: () => assert.ok(pressButton(dialog, "Confirm resolution", "onClick")) };
+}
+
+for (const accountingOutcome of ["review", "applied"]) {
+  test("one confirmed decision retains " + accountingOutcome + " across live update", async () => {
+    const { controls, confirm, settle, render, dispute } = confirmation();
+    controls.mutations["disputes.resolveDispute"] = async () => {
+      const updated =
+        accountingOutcome === "review"
+          ? { ...dispute, status: "moderator_review" }
+          : { ...dispute, status: "resolved", resolution: { type: "partial_refund", notes: "Reviewed" } };
+      controls.queries["disputes.getDispute"] = updated;
+      render();
+      return { ...updated, accountingOutcome };
+    };
+    confirm();
+    confirm();
+    await settle();
+    assert.deepEqual(
+      controls.calls.filter((c) => c.name.startsWith("mutation")).map((c) => c.args),
+      [
+        [
+          {
+            disputeId: "case",
+            resolutionType: "partial_refund",
+            refundAmount: 0.29,
+            notes: "Reviewed",
+          },
+        ],
+      ],
+    );
+    assert.match(
+      textOf(render()),
+      accountingOutcome === "review" ? /Not resolved, held for review/ : /Dispute resolved\. Partial refund/,
+    );
+  });
+}
+
+test("retired decisions and changes discovered at confirmation never submit", async () => {
+  for (const live of [true, false]) {
+    const { controls, confirm, settle, render, dispute } = confirmation();
+    controls.queries["disputes.getDispute"] = { ...dispute, moderatorId: "other" };
+    if (live) render();
+    confirm();
+    await settle();
+    assert.ok(!controls.calls.some((c) => c.name.startsWith("mutation")));
+  }
+});
+
+test("unknown resolution requires reloading the case", async () => {
+  const { controls, confirm, settle, render } = confirmation();
+  controls.mutations["disputes.resolveDispute"] = async () => {
+    throw Error();
+  };
+  confirm();
+  await settle();
+  assert.match(textOf(render()), /Reload live case/);
+  assert.doesNotMatch(textOf(render()), /Review decision/);
+});
+
+for (const switchAccount of [true, false]) {
+  test(
+    "consent precedes suggestions and late replies retire on " +
+      (switchAccount ? "account" : "case") +
+      " switch",
+    async () => {
+      const { controls, settle, render, dispute } = setup();
+      let finish!: (reply: unknown) => void;
+      controls.actions["aiDisputes.suggestResponses"] = () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        });
+      assert.ok(pressButton(render(), "Suggest replies", "onClick"));
+      await settle();
+      assert.equal(controls.calls.length, 0);
+      assert.ok(pressButton(render(), "Allow", "onClick"));
+      await settle();
+      assert.equal(controls.calls[0].name, "action:aiDisputes.suggestResponses");
+      if (switchAccount) controls.auth = { _id: "seller", role: "user" };
+      else {
+        controls.params = { id: "other" };
+        controls.queries["disputes.getDispute"] = { ...dispute, _id: "other" };
+      }
+      render();
+      finish({ ok: true, source: "ai", suggestions: ["Old advice"] });
+      await settle();
+      assert.doesNotMatch(textOf(render()), /Old advice/);
+    },
+  );
+}
+
+test("moderators can filter assignments and open vendor returns without requesting admin stats", () => {
+  const { controls, list, dispute } = setup(false, true);
+  controls.queries["disputes.getOpenDisputes"] = [dispute, { ...dispute, _id: "other", title: "Other" }];
+  controls.queries["disputes.getModeratorDisputes"] = [dispute];
+  assert.ok(pressButton(list(), "Assigned to me", "onClick"));
+  assert.doesNotMatch(textOf(list()), /Other/);
+  assert.ok(controls.queryCalls.some((q) => q.name === "disputes.getDisputeStats" && q.args === "skip"));
+  assert.ok(pressButton(list(), "Return requests", "onClick"));
+  controls.queries["delivery.getReturnRequests"] = [
+    {
+      _id: "return",
+      sellerId: "suspended",
+      orderId: "order",
+      reason: "defective",
+      requestedItems: [],
+      status: "requested",
+    },
+  ];
+  assert.match(textOf(list()), /Approve/);
+});
+
+test("catalog seller query waits for the company identity", () => {
+  const { controls, list } = setup();
+  controls.auth = { _id: "manager", role: "catalog_manager" };
+  const sales = () => {
+    list();
+    return controls.queryCalls.find((q) => q.name === "disputes.getSellerDisputes")?.args;
+  };
+  assert.equal(sales(), "skip");
+  controls.queries["platform.getStorefront"] = { companySellerUserId: "company" };
+  assert.deepEqual(sales(), { sellerId: "company" });
+});
+
+test("choosing a suggested reply fills the composer without sending it", async () => {
+  const { controls, render, settle } = setup();
+  controls.actions["aiDisputes.suggestResponses"] = async () => ({
+    ok: true,
+    source: "ai",
+    suggestions: ["Suggested reply"],
+  });
+  assert.ok(pressButton(render(), "Suggest replies", "onClick"));
+  await settle();
+  assert.ok(pressButton(render(), "Allow", "onClick"));
+  await settle();
+  assert.ok(pressButton(render(), "Suggested reply", "onClick"));
+  assert.equal(findNodes(render(), (n) => n.props.value === "Suggested reply").length, 1);
+  assert.deepEqual(
+    controls.calls.map((c) => c.name),
+    ["action:aiDisputes.suggestResponses"],
+  );
 });

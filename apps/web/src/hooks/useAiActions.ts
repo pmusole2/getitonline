@@ -8,6 +8,8 @@ import {
   aiSubjectFor,
   assertSubjectCurrent,
   createAiRequests,
+  createDisputeRequests,
+  bindToSubject,
   getOrCreateGuestSessionId,
   retiredSubjectState,
   type AiRequests,
@@ -31,7 +33,7 @@ export interface WebAiActions {
   moderateListing(input: { productId: string }): Promise<ModerationReply>;
 }
 
-export function useAiActions(): WebAiActions {
+function useSubject() {
   const { userId } = useClerkAuth();
   const subject = aiSubjectFor(userId ?? null);
 
@@ -68,6 +70,48 @@ export function useAiActions(): WebAiActions {
     [],
   );
 
+  return { active, currentSubject, subject };
+}
+
+export function useDisputeActions() {
+  const { active, currentSubject, subject } = useSubject();
+  const rephrase = useAction(api.aiDisputes.rephraseMessage);
+  const suggest = useAction(api.aiDisputes.suggestResponses);
+  const analyze = useAction(api.aiDisputes.analyzeDispute);
+  const draft = useAction(api.aiDisputes.generateResolutionMessage);
+  const requests = createDisputeRequests({
+    currentSubject,
+    hasConsent: (owner) => isAiConsentAllowed(browserStore, owner),
+    guestSessionId: async () => {
+      throw new Error("Account required");
+    },
+    transport: {
+      rephraseMessage: (args) =>
+        rephrase({ ...args, disputeId: args.disputeId as Id<"disputes"> }),
+      suggestResponses: (args) =>
+        suggest({ ...args, disputeId: args.disputeId as Id<"disputes"> }),
+      analyzeDispute: (args) =>
+        analyze({ ...args, disputeId: args.disputeId as Id<"disputes"> }),
+      generateResolutionMessage: (args) =>
+        draft({ ...args, disputeId: args.disputeId as Id<"disputes"> }),
+    },
+  });
+  return {
+    subject,
+    isCurrent: () => currentSubject().generation === active.generation,
+    rephrase: bindToSubject(active, currentSubject, requests.rephraseMessage),
+    suggest: bindToSubject(active, currentSubject, requests.suggestResponses),
+    analyze: bindToSubject(active, currentSubject, requests.analyzeDispute),
+    draft: bindToSubject(
+      active,
+      currentSubject,
+      requests.generateResolutionMessage,
+    ),
+  };
+}
+
+export function useAiActions(): WebAiActions {
+  const { active, currentSubject, subject } = useSubject();
   const chatAction = useAction(api.ai.chat);
   const recommendationsAction = useAction(api.aiDiscovery.getRecommendations);
   const similarAction = useAction(api.aiDiscovery.similarProducts);

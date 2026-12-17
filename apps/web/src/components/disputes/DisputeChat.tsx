@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { ReplyHelp } from "./Pinkie";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, active, type Case, nameOf, useSubmission } from "./shared";
@@ -68,8 +69,9 @@ export function DisputeChat({ dispute: d, userId }: { dispute: Case; userId: Cas
             disabled={busy}
             onChange={(e) => setDraft(e.target.value)}
           />
+          <ReplyHelp disputeId={d._id} draft={draft} disabled={busy} insert={setDraft} />
           {notice && <p role="alert">{notice}</p>}
-          <Button disabled={!draft.trim() || busy}>Send</Button>
+          <Button disabled={!draft.trim() || draft.length > 2000 || busy}>Send</Button>
         </form>
       ) : (
         <p>Conversation closed</p>

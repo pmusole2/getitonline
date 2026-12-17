@@ -69,6 +69,9 @@ function ReviewerDashboard({ user }: { user: AccountUser }) {
       <Button asChild>
         <Link href={ROUTES.ADMIN_LISTING_REVIEW}>Review listings</Link>
       </Button>
+      <Button asChild variant="outline">
+        <Link href={ROUTES.ADMIN_DISPUTES}>Review disputes</Link>
+      </Button>
     </div>
   );
 }
@@ -116,7 +119,8 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
     },
     {
       title: "Open Disputes",
-      value: disputeStats?.open ?? 0,
+      value: openDisputes?.length ?? 0,
+      href: ROUTES.ADMIN_DISPUTES,
       icon: AlertTriangle,
     },
     {
@@ -198,7 +202,9 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
         {/* Open Disputes */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Open Disputes</CardTitle>
+            <CardTitle>
+              <Link href={ROUTES.ADMIN_DISPUTES}>Open Disputes</Link>
+            </CardTitle>
           </CardHeader>
           <CardContent>
             {!openDisputes ? (
@@ -226,7 +232,8 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
             ) : (
               <div className="space-y-4">
                 {openDisputes.slice(0, 5).map((dispute) => (
-                  <div
+                  <Link
+                    href={ROUTES.ADMIN_DISPUTE(dispute._id)}
                     key={dispute._id}
                     className="flex items-start justify-between gap-4 rounded-lg border p-3"
                   >
@@ -259,7 +266,7 @@ function AdminDashboardContent({ user }: { user: AccountUser }) {
                             ? "Under Review"
                             : dispute.status}
                     </Badge>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
