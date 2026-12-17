@@ -116,11 +116,11 @@ function OfficialStore({
         )}
       </p>
       <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm md:grid-cols-2">
-        <label>
+        <label className="block">
           Display name
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label>
+        <label className="block">
           Search by name or email{users.hasMore && " (latest 100 accounts)"}
           <Input
             type="search"
@@ -214,7 +214,7 @@ function VendorTable({ adminId, stores }: Admin & { stores: Stores }) {
       {!filtered.length ? (
         <p>No stores match this filter.</p>
       ) : (
-        <Table className="table-fixed bg-card">
+        <Table className="bg-card">
           <TableHeader>
             <TableRow>
               <TableHead>Store</TableHead>
@@ -339,7 +339,7 @@ function ReviewPanel({
         <p>Latest review note · {store.reviewNotes || "None"}</p>
       </div>
       <div className="space-y-3">
-        <label>
+        <label className="block">
           Review note (optional)
           <Input disabled={busy} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
