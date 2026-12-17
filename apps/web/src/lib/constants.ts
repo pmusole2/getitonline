@@ -142,6 +142,8 @@ export const ROUTES = {
   ADMIN_USERS: "/admin/users",
   ADMIN_VENDOR_APPLICATIONS: "/admin/vendors",
   ADMIN_PRODUCTS: "/admin/products",
+  ADMIN_DISPUTES: "/admin/disputes",
+  ADMIN_DISPUTE: (id: string) => `/admin/disputes/${id}`,
   ADMIN_LISTING_REVIEW: "/admin/products/review",
   ADMIN_DELIVERY: "/admin/delivery",
   ADMIN_PROMOTIONS: "/admin/promotions",

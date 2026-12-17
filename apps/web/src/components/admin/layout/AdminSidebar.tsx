@@ -14,6 +14,7 @@ import {
   Wallet,
   Users,
   ClipboardCheck,
+  AlertTriangle,
   Store,
   Tags,
   Truck,
@@ -58,6 +59,11 @@ const sections = [
         icon: ClipboardCheck,
       },
       {
+        title: "Disputes",
+        href: ROUTES.ADMIN_DISPUTES,
+        icon: AlertTriangle,
+      },
+      {
         title: "Delivery",
         href: ROUTES.ADMIN_DELIVERY,
         icon: Truck,
@@ -87,6 +93,7 @@ export function AdminSidebar({ role, className }: AdminSidebarProps) {
         (item) =>
           isAdmin ||
           item.href === ROUTES.ADMIN_DASHBOARD ||
+          item.href === ROUTES.ADMIN_DISPUTES ||
           item.href === ROUTES.ADMIN_LISTING_REVIEW
       ),
     }))

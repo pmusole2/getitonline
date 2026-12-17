@@ -92,10 +92,11 @@ test("sidebar logo, menu and store link match the staff role", () => {
     "/admin/users",
     "/admin/vendors",
     queue,
+    "/admin/disputes",
     "/admin/delivery",
     "/admin/promotions",
     "/admin/categories",
     "/",
   ]);
-  assert.deepEqual(links("moderator"), ["/admin", "/admin", queue, "/"]);
+  assert.deepEqual(links("moderator"), ["/admin", "/admin", queue, "/admin/disputes", "/"]);
 });

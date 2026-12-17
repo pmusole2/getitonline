@@ -10,7 +10,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-export type AiConsentFeature = "image_search" | "listing_moderation";
+export type AiConsentFeature =
+  | "image_search"
+  | "listing_moderation"
+  | "dispute";
 
 const AI_PRIVACY_POLICY_URL =
   "https://www.gettitonline.com/getitonline-privacy-policy/";
@@ -20,6 +23,12 @@ const DISCLOSURES: Record<
   AiConsentFeature,
   { title: string; data: string; purpose: string }
 > = {
+  dispute: {
+    title: "Allow data sharing for AI features?",
+    data: "Depending on the feature, Gettitonline sends the prompts or images you choose, product or listing details, shopping activity and category interests, and order, dispute, or messages needed for your request.",
+    purpose:
+      "OpenAI processes this data to generate the shopping assistance, search result, recommendation, moderation result, or message help you request.",
+  },
   image_search: {
     title: "Send this photo to AI for search?",
     data: "The photo you choose is sent to the AI provider.",

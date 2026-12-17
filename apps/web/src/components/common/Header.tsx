@@ -215,6 +215,12 @@ export function Header() {
                           Admin Dashboard
                         </Link>
                       </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link href={ROUTES.ADMIN_DISPUTES}>
+                          <MessageSquareWarning className="mr-2 h-4 w-4" />
+                          Dispute queue
+                        </Link>
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                     </>
                   )}

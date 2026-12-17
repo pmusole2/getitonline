@@ -10,15 +10,21 @@ import { api, active, DisputeAccess, nameOf, type Case } from "@/components/disp
 import { DISPUTE_STATUS_DISPLAY_NAMES as statuses, ROUTES } from "@/lib/constants";
 
 export default function Disputes() {
-  return <DisputeAccess>{(user) => <List id={user._id} />}</DisputeAccess>;
+  return (
+    <DisputeAccess>
+      {(user) => <List id={user._id} company={user.role === "catalog_manager"} />}
+    </DisputeAccess>
+  );
 }
 
-function List({ id }: { id: Case["buyerId"] }) {
+function List({ id, company }: { id: Case["buyerId"]; company: boolean }) {
+  const store = useQuery(api.platform.getStorefront, company ? {} : "skip");
+  const sellerId = company ? store?.companySellerUserId : id;
   const [seller, setSeller] = useState(false);
   const buyers = useQuery(api.disputes.getBuyerDisputes, {})?.filter((d) => d.buyerId === id);
-  const sellers = useQuery(api.disputes.getSellerDisputes, { sellerId: id })?.filter(
-    (d) => d.sellerId === id,
-  );
+  const sales = useQuery(api.disputes.getSellerDisputes, sellerId ? { sellerId } : "skip");
+  const sellers =
+    company && store !== undefined && !sellerId ? [] : sales?.filter((d) => d.sellerId === sellerId);
   const rows = seller ? sellers : buyers;
   return (
     <>

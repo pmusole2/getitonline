@@ -12,10 +12,19 @@ import {
   ROUTES,
 } from "@/lib/constants";
 import { api, active, type Case, nameOf } from "./shared";
+import { StaffDecision } from "./StaffDecision";
 import { BuyerDecision } from "./BuyerDecision";
 import { DisputeChat } from "./DisputeChat";
 
-export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }) {
+export function DisputeCase({
+  id,
+  user,
+  staff = false,
+}: {
+  id: Case["_id"];
+  user: AccountUser;
+  staff?: boolean;
+}) {
   const d = useQuery(api.disputes.getDispute, { disputeId: id });
   const store = useQuery(api.platform.getStorefront, user.role === "catalog_manager" ? {} : "skip");
   if (d === undefined || (user.role === "catalog_manager" && store === undefined))
@@ -24,12 +33,12 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
   const buyer = d.buyerId === user._id;
   const seller = d.sellerId === user._id || store?.companySellerUserId === d.sellerId;
   if (!buyer && !seller && !isReviewerRole(user.role)) return <p>Dispute unavailable.</p>;
-  const images = d.evidence?.filter((item) => item.type === "image" && /^https:\/\//i.test(item.url));
+  const evidence = d.evidence?.filter((item) => /^https:\/\//i.test(item.url));
   const resolution = d.resolution;
   return (
     <>
-      <Link href={ROUTES.DISPUTES} className="text-sm underline">
-        My disputes
+      <Link href={staff ? ROUTES.ADMIN_DISPUTES : ROUTES.DISPUTES} className="text-sm underline">
+        {staff ? "Dispute queue" : "My disputes"}
       </Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">{d.title}</h1>
@@ -44,26 +53,36 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
             {categories[d.category]} · {new Date(d.createdAt).toLocaleDateString()}
           </h2>
           <p className="whitespace-pre-wrap">{d.description}</p>
-          {!!images?.length && (
+          {!!evidence?.length && (
             <div className="space-y-2">
-              <h2 className="font-semibold">Evidence ({images.length})</h2>
-              {images.map(({ url }, index) => (
-                <Image
-                  key={index}
-                  unoptimized
-                  referrerPolicy="no-referrer"
-                  src={url}
-                  alt={`Dispute evidence ${index + 1}`}
-                  width={640}
-                  height={480}
-                  className="h-auto w-full rounded-md"
-                />
-              ))}
+              <h2 className="font-semibold">Evidence ({evidence.length})</h2>
+              {evidence.map(({ url, type }, index) =>
+                type === "video" ? (
+                  <a key={index} href={url} target="_blank" rel="noreferrer" className="block underline">
+                    View video {index + 1}
+                  </a>
+                ) : (
+                  <Image
+                    key={index}
+                    unoptimized
+                    referrerPolicy="no-referrer"
+                    src={url}
+                    alt={`Dispute evidence ${index + 1}`}
+                    width={640}
+                    height={480}
+                    className="h-auto w-full rounded-md"
+                  />
+                ),
+              )}
             </div>
           )}
           <div className="space-y-2 border-t pt-4 text-sm">
             <p>
-              {d.order ? (
+              {d.order && user.role === "moderator" ? (
+                <>
+                  Order #{d.order.orderNumber} · {formatZMW(d.order.totalAmount)}
+                </>
+              ) : d.order ? (
                 <Link href={ROUTES.ORDER(d.orderId)} className="underline">
                   Order #{d.order.orderNumber} · {formatZMW(d.order.totalAmount)}
                 </Link>
@@ -71,6 +90,12 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
                 "Order unavailable"
               )}
             </p>
+            {staff &&
+              d.order?.items.map((item, i) => (
+                <p key={i}>
+                  {item.title} × {item.quantity}
+                </p>
+              ))}
             <p>Buyer · {nameOf(d.buyer)}</p>
             <p>Seller · {nameOf(d.seller)}</p>
             {d.moderator && <p>Moderator · {nameOf(d.moderator)}</p>}
@@ -84,7 +109,8 @@ export function DisputeCase({ id, user }: { id: Case["_id"]; user: AccountUser }
               <p className="whitespace-pre-wrap">{resolution.notes}</p>
             </div>
           )}
-          {buyer && active(d) && !resolution && <BuyerDecision dispute={d} />}
+          {staff && isReviewerRole(user.role) && <StaffDecision dispute={d} userId={user._id} />}
+          {!staff && buyer && active(d) && !resolution && <BuyerDecision dispute={d} />}
         </section>
         <DisputeChat dispute={d} userId={user._id} />
       </div>
