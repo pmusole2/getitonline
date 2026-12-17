@@ -138,4 +138,5 @@ export const ROUTES = {
   ADMIN_LISTING_REVIEW: "/admin/products/review",
   ADMIN_DELIVERY: "/admin/delivery",
   ADMIN_PROMOTIONS: "/admin/promotions",
+  ADMIN_CATEGORIES: "/admin/categories",
 } as const;
