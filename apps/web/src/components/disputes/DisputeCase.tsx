@@ -11,7 +11,7 @@ import {
   DISPUTE_CATEGORY_DISPLAY_NAMES as categories,
   ROUTES,
 } from "@/lib/constants";
-import { api, active, type Case, nameOf } from "./shared";
+import { api, type Case, nameOf } from "./shared";
 import { StaffDecision } from "./StaffDecision";
 import { BuyerDecision } from "./BuyerDecision";
 import { DisputeChat } from "./DisputeChat";
@@ -110,7 +110,7 @@ export function DisputeCase({
             </div>
           )}
           {staff && isReviewerRole(user.role) && <StaffDecision dispute={d} userId={user._id} />}
-          {!staff && buyer && active(d) && !resolution && <BuyerDecision dispute={d} />}
+          {!staff && buyer && <BuyerDecision dispute={d} />}
         </section>
         <DisputeChat dispute={d} userId={user._id} />
       </div>

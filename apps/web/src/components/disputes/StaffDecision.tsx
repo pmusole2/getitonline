@@ -11,7 +11,7 @@ import {
   AlertDialogCancel,
   AlertDialogFooter,
 } from "@/components/ui/alert-dialog";
-import { api, active, type Case, useSubmission } from "./shared";
+import { api, active, caseChanged, disputeFailure, type Case, useSubmission } from "./shared";
 import { Analysis, DraftHelp } from "./Pinkie";
 
 const labels = { no_refund: "No refund", partial_refund: "Partial refund", full_refund: "Full refund" };
@@ -65,6 +65,7 @@ export function StaffDecision({ dispute: d, userId }: Props) {
     <div className="grid min-w-0 gap-3 border-t pt-4">
       <h2 className="font-semibold">Staff review</h2>
       {notice && <p role="status">{notice}</p>}
+      <Analysis dispute={d} enabled={!uncertain && active(d) && !d.resolution} />
       {uncertain ? (
         <Button onClick={() => window.location.reload()}>Reload live case</Button>
       ) : d.status === "resolved" ? (
@@ -107,7 +108,6 @@ export function StaffDecision({ dispute: d, userId }: Props) {
                 Start discussion
               </Button>
             )}
-            <Analysis disputeId={disputeId} />
             <Resolution
               dispute={d}
               key={version(d, false)}
@@ -138,13 +138,15 @@ function Resolution({
   const [snapshot, setSnapshot] = useState<{ version: string } | null>(null);
   const open = snapshot?.version === version(d);
   const pending = useRef(snapshot);
+  const { busy, run, setNotice } = submission;
+  const notify = useRef(setNotice);
   useLayoutEffect(
     () => () => {
+      if (pending.current) notify.current(caseChanged);
       pending.current = null;
     },
     [d.updatedAt],
   );
-  const { busy, run, setNotice } = submission;
   const disputeId = d._id;
   const gross = d.escrow?.grossAmount;
   const decision = outcome && gross && refundDecision(outcome, gross, amount);
@@ -174,10 +176,10 @@ function Resolution({
         ) {
           setNotice("Dispute resolved. " + decision.label);
         } else throw Error();
-      } catch {
+      } catch (error) {
         if (current()) {
           onUnknown();
-          setNotice(failure);
+          setNotice(disputeFailure(error, failure));
         }
       }
     }, failure);
@@ -191,10 +193,7 @@ function Resolution({
             type="radio"
             name="resolution"
             checked={outcome === type}
-            onChange={() => {
-              select(type as Outcome);
-              setNotes("");
-            }}
+            onChange={() => select(type as Outcome)}
           />
           {label}
         </label>

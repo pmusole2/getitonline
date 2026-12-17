@@ -15,7 +15,7 @@ import * as shared from "../../../../../packages/shared/src/index";
 import * as disputes from "../../../../../convex/disputes";
 import { createCtx, createDb, handlerOf } from "../../../../../tests/support/convexFakeDb";
 
-function setup(create = false, staff = false) {
+function setup(create = false, staff = false, ai?: object) {
   const src = fileURLToPath(new URL("../../", import.meta.url));
   const controls = createControls();
   controls.params = { id: "case" };
@@ -48,6 +48,7 @@ function setup(create = false, staff = false) {
       "@clerk/nextjs": withFallback({ useAuth: () => ({ userId: controls.auth._id }) }),
     },
     files: {
+      ...(ai && { [resolve(src, "hooks/useAiActions.ts")]: { useDisputeActions: () => ai } }),
       [resolve(src, "hooks/useAccountAccess.ts")]: {
         useAccountAccess: () => ({ status: "ready", user: controls.auth }),
       },
@@ -200,9 +201,10 @@ test("catalog managers cannot use staff handlers with a supplied moderator id", 
       /Unauthorized|Forbidden|FORBIDDEN/,
     );
   }
-  const { controls, render } = setup(false, true);
+  const { controls, render, list } = setup(false, true);
   controls.auth = { _id: "catalog", role: "catalog_manager" };
   assert.match(textOf(render()), /Staff only/);
+  assert.match(textOf(list()), /Staff only/);
   assert.equal(controls.queryCalls.length, 0);
 });
 
@@ -275,7 +277,11 @@ test("retired decisions and changes discovered at confirmation never submit", as
   for (const live of [true, false]) {
     const { controls, confirm, settle, render, dispute } = confirmation();
     controls.queries["disputes.getDispute"] = { ...dispute, moderatorId: "other" };
-    if (live) render();
+    if (live) {
+      render();
+      assert.match(textOf(render()), /Confirmation closed/);
+      assert.equal(findNodes(render(), (n) => n.props.value === "Reviewed").length, 0);
+    }
     confirm();
     await settle();
     assert.ok(!controls.calls.some((c) => c.name.startsWith("mutation")));
@@ -374,4 +380,40 @@ test("choosing a suggested reply fills the composer without sending it", async (
     controls.calls.map((c) => c.name),
     ["action:aiDisputes.suggestResponses"],
   );
+});
+
+test("a matching resolution without applied accounting cannot claim success", async () => {
+  const { controls, confirm, render, settle, dispute } = confirmation();
+  controls.mutations["disputes.resolveDispute"] = async () => ({
+    ...dispute, status: "resolved", resolution: { type: "partial_refund" },
+  });
+  confirm();
+  await settle();
+  assert.match(textOf(render()), /Resolution unconfirmed/);
+});
+
+test("switching decision type preserves the reviewer's notes", () => {
+  const { change, render } = setup(false, true);
+  change(0, "");
+  change(3, "Keep this");
+  change(2, "");
+  assert.equal(findNodes(render(), (n) => n.props.value === "Keep this").length, 1);
+});
+
+test("Pinkie checks the subject again even when the transport returns advice", async () => {
+  let current = true;
+  const { render, settle } = setup(false, false, {
+    subject: "account:buyer",
+    isCurrent: () => current,
+    suggest: async () => {
+      current = false;
+      return { suggestions: ["Retired advice"] };
+    },
+  });
+  assert.ok(pressButton(render(), "Suggest replies", "onClick"));
+  await settle();
+  assert.ok(pressButton(render(), "Allow", "onClick"));
+  await settle();
+  assert.equal(current, false);
+  assert.doesNotMatch(textOf(render()), /Retired advice/);
 });

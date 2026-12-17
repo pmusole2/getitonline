@@ -3,7 +3,7 @@ import type { DisputeAnalysisReply, DisputeResolutionType } from "@gettitonline/
 import { useDisputeActions } from "@/hooks/useAiActions";
 import { useAiConsentGate } from "@/hooks/useAiConsentGate";
 import { Button } from "@/components/ui/button";
-import { useSubmission } from "./shared";
+import { type Case, useSubmission } from "./shared";
 
 function useHelp() {
   const ai = useDisputeActions();
@@ -94,14 +94,24 @@ export function ReplyHelp({
   );
 }
 
-export function Analysis({ disputeId }: { disputeId: string }) {
+export function Analysis({ dispute, enabled }: { dispute: Case; enabled: boolean }) {
+  const disputeId = dispute._id;
   const { ai, ask, busy, feedback } = useHelp();
   const [result, show] = useState<DisputeAnalysisReply>();
   return (
     <div className="space-y-2 text-sm">
-      <Button variant="outline" disabled={busy} onClick={() => ask(() => ai.analyze({ disputeId }), show)}>
-        Analyze with Pinkie
-      </Button>
+      {enabled && (
+        <Button variant="outline" disabled={busy} onClick={() => ask(() => ai.analyze({ disputeId }), show)}>
+          Analyze with Pinkie
+        </Button>
+      )}
+      {!result && dispute.aiSummary && (
+        <>
+          <h3 className="font-semibold">Saved Pinkie analysis · Advisory only</h3>
+          <p>{dispute.aiSummary}</p>
+          {dispute.aiSuggestions?.map((suggestion, i) => <p key={i}>{suggestion}</p>)}
+        </>
+      )}
       {feedback}
       {result && (
         <>
