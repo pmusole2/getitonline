@@ -1085,3 +1085,22 @@ test('whole decimal partial refund travels from actual reviewer UI through funde
 function assertRegisteredRecord(value: unknown): asserts value is Record<string, unknown> {
   assert.ok(typeof value === 'object' && value !== null && !Array.isArray(value));
 }
+
+test('staff parties retain buyer controls and participant analysis without reviewer controls', async () => {
+  const r = rig(true);
+  try {
+    await r.render();
+    for (const buyerId of [DISPUTE.buyerId, 'users|reviewer']) {
+      await r.project({ buyerId, status: 'open' });
+      const party = buyerId === 'users|reviewer';
+      assert.equal(r.buttons.has('Assign to Me'), !party);
+      assert.equal(r.buttons.has('Resolve as Reviewer-Approver'), !party);
+      assert.equal(r.buttons.has('Resolve Dispute'), party);
+      assert.ok(r.buttons.has('Generate Analysis'));
+      await r.project({ status: 'resolved' });
+      assert.equal(r.buttons.has('Close Case'), !party);
+    }
+  } finally {
+    await r.mounted.unmount();
+  }
+});

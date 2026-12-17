@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, mutation, query } from "./_generated/server";
 import {
@@ -6,12 +6,19 @@ import {
   canReadDispute,
   disputeForViewer,
   isDisputeBuyer,
+  isIndependentReviewer,
   speakerSideOf,
 } from "./lib/disputeAccess";
 import { ensureAdminActor, ensureReviewerActor, isReviewerRole } from "./lib/platform";
 import type { MutationCtx } from "./_generated/server";
 import { requireRole, requireUser } from "./lib/auth";
 import { applyEscrowAccounting } from "./lib/escrowAccounting";
+
+async function requireIndependentReviewer(ctx: MutationCtx, actor: Doc<"users">, dispute: Doc<"disputes">) {
+  if (!isIndependentReviewer(actor, await speakerSideOf(ctx, actor, dispute))) {
+    throw new ConvexError("You are part of this dispute, so another staff member must decide it.");
+  }
+}
 
 // Escrow still holds the buyer's funds only while it is held or disputed, the same states the refund flows accept.
 // Released, refunded, and partially refunded escrow is final, and a dispute decision must not reopen it.
@@ -410,6 +417,10 @@ export const updateDisputeStatus = mutation({
       throw new Error("Only moderators can resolve or close disputes");
     }
 
+    if (args.status === "closed") {
+      await requireIndependentReviewer(ctx, actor, dispute);
+    }
+
     // A dispute is decided only through resolveDispute, which records the decision and settles the escrow.
     if (args.status === "resolved") {
       throw new Error("Resolve a dispute through resolveDispute, which records the decision and settles escrow");
@@ -453,6 +464,8 @@ export const assignModerator = mutation({
     if (!dispute) {
       throw new Error("Dispute not found");
     }
+
+    await requireIndependentReviewer(ctx, moderator, dispute);
 
     // Assigning a moderator sends the dispute back into review, so a decided or closed dispute is refused first.
     if (dispute.status === "resolved" || dispute.status === "closed") {
@@ -500,6 +513,8 @@ export const resolveDispute = mutation({
     if (!dispute) {
       throw new Error("Dispute not found");
     }
+
+    await requireIndependentReviewer(ctx, moderator, dispute);
 
     // Check the dispute and its escrow are still open to a decision before anything is written.
     if (dispute.status === "resolved" || dispute.status === "closed") {

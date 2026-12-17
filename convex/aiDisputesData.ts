@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { decideAccess } from "./lib/auth";
-import { speakerSideOfMessage, isDisputeBuyer, type SpeakerSide } from "./lib/disputeAccess";
+import { isIndependentReviewer, speakerSideOfMessage, isDisputeBuyer, type SpeakerSide } from "./lib/disputeAccess";
 import { DISPUTE_LIMITS, addressesSecondPerson } from "./lib/aiDisputePolicy";
 import { getCompanySellerUserId, isReviewerRole } from "./lib/platform";
 
@@ -117,7 +117,7 @@ export const disputeConversation = internalQuery({
     return {
       ok: true,
       side: found.side,
-      reviewer: isReviewerRole(found.actor.role),
+      reviewer: isIndependentReviewer(found.actor, found.side),
       title: dispute.title.slice(0, DISPUTE_LIMITS.titleLength),
       description: dispute.description.slice(0, DISPUTE_LIMITS.descriptionLength),
       category: dispute.category,
@@ -142,7 +142,7 @@ export const disputeForResolution = internalQuery({
     if (found === null) {
       return { ok: false, code: "not_found" };
     }
-    if (!isReviewerRole(found.actor.role)) {
+    if (!isIndependentReviewer(found.actor, found.side)) {
       return { ok: false, code: "forbidden" };
     }
     const order = await ctx.db.get(found.dispute.orderId);
@@ -168,7 +168,7 @@ export const persistAnalysis = internalMutation({
   },
   handler: async (ctx, args): Promise<boolean> => {
     const found = await readable(ctx, args.userId, args.disputeId);
-    if (found === null || !isReviewerRole(found.actor.role)) {
+    if (found === null || !isIndependentReviewer(found.actor, found.side)) {
       return false;
     }
     if (

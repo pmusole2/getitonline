@@ -444,3 +444,20 @@ test("an unedited Pinkie draft is cleared when the decision changes", async () =
   change(2, "");
   assert.equal(inserted(), 0);
 });
+
+test("staff parties see their own case link instead of review tools", () => {
+  const { render, dispute, change } = setup(false, true);
+  change(0, "");
+  for (const buyerId of ["buyer", "mod"]) {
+    Object.assign(dispute, { buyerId, status: "open" });
+    const tree = render();
+    const text = textOf(tree);
+    const party = buyerId === "mod";
+    assert.equal(text.split("another staff member must decide it").length, party ? 2 : 1);
+    assert.equal(findNodes(tree, (node) => node.props.href === "/disputes/case").length, party ? 1 : 0);
+    for (const label of ["Assign to me", "Staff review", "Analyze with Pinkie", "Draft with Pinkie"])
+      assert.equal(text.includes(label), !party, label);
+    dispute.status = "resolved";
+    assert.equal(textOf(render()).includes("Close resolved dispute"), !party);
+  }
+});

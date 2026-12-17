@@ -616,10 +616,16 @@ for (const who of ['moderator', 'admin']) {
       assert.ok(row);
       Object.assign(row, saved, party);
       checkAnalysis(await getDispute(ctx, { disputeId }), id === 'other');
-      checkAnalysis(
-        await handlerOf<Args, Args>(disputes.assignModerator)(ctx, { disputeId, moderatorId }),
-        id === 'other',
-      );
+      if (id === 'other') {
+        checkAnalysis(await handlerOf<Args, Args>(disputes.assignModerator)(ctx, { disputeId, moderatorId }), true);
+      } else {
+        // Historical assignments remain visible in the queue even when the reviewer is now a party.
+        Object.assign(row, { moderatorId, status: 'moderator_review' });
+        await assert.rejects(
+          handlerOf<Args, Args>(disputes.assignModerator)(ctx, { disputeId, moderatorId }),
+          /another staff member/,
+        );
+      }
     }
     for (const query of [disputes.getOpenDisputes, disputes.getModeratorDisputes]) {
       const rows = await handlerOf<Args, Args[]>(query)(ctx, { moderatorId });

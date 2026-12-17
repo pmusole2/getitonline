@@ -1,3 +1,4 @@
+import { ConvexError } from 'convex/values';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useConvex, useMutation, useQuery } from 'convex/react';
 import { MotiView } from 'moti';
@@ -35,6 +36,13 @@ import type { DisputeCategory, DisputeStatus, Id, RootStackParamList } from '../
 type Props = NativeStackScreenProps<RootStackParamList, 'DisputeDetail'>;
 type ModeratorResolution = 'full_refund' | 'partial_refund' | 'no_refund';
 
+const PARTY_NOTICE = 'You are part of this dispute, so another staff member must decide it.';
+
+function staffFailure(error: unknown, fallback: string) {
+  if (error instanceof ConvexError && error.data === PARTY_NOTICE) return PARTY_NOTICE;
+  return error instanceof Error ? error.message : fallback;
+}
+
 const PERSONAL_SCOPE = 'Shown only to you. It is not saved.';
 const SAVED_SCOPE = 'Saved for staff reviewing this dispute.';
 
@@ -68,7 +76,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
   const convex = useConvex();
 
   const ai = useAiActions();
-  const [aiAnalysis, setAiAnalysis] = useState<DisputeAnalysisView | null>(null);
+  const [analysisResult, setAiAnalysis] = useState<DisputeAnalysisView | null>(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [resolveDialogVisible, setResolveDialogVisible] = useState(false);
@@ -460,7 +468,9 @@ function DisputeDetailContent({ route, navigation }: Props) {
 
   const isBuyer = user?._id === dispute.buyerId;
   const isSeller = user?._id === dispute.sellerId;
-  const isModerator = user?.role === 'moderator' || user?.role === 'admin';
+  const staff = user?.role === 'moderator' || user?.role === 'admin';
+  const isModerator = staff && !isBuyer && !isSeller;
+  const aiAnalysis = analysisResult?.viewer === 'reviewer' && !isModerator ? null : analysisResult;
   const moderatorName = dispute.moderator ? `${dispute.moderator.firstName} ${dispute.moderator.lastName}` : null;
   const assignedToCurrentModerator = dispute.moderator?._id === user?._id;
   const moderationLimit = dispute.escrow?.grossAmount ?? dispute.escrow?.amount ?? dispute.order?.totalAmount ?? 0;
@@ -478,7 +488,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
         moderatorId: user._id,
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to assign Reviewer-Approver';
+      const message = staffFailure(error, 'Failed to assign Reviewer-Approver');
       if (isOwned(work)) Alert.alert('Error', message);
     } finally {
       finish(work);
@@ -557,7 +567,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
       }
     } catch (error: unknown) {
       if (isOwned(work)) {
-        const message = error instanceof Error ? error.message : 'Failed to resolve dispute';
+        const message = staffFailure(error, 'Failed to resolve dispute');
         setOutcomeMessage(message);
         Alert.alert('Error', message);
       }
@@ -580,7 +590,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
         status: 'closed',
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to close dispute';
+      const message = staffFailure(error, 'Failed to close dispute');
       if (isOwned(work)) Alert.alert('Error', message);
     } finally {
       finish(work);
@@ -590,9 +600,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
   // The saved reviewer summary and suggestions, shown when no analysis has been generated on this screen. It has no
   // claims, sentiment, or risk level, so none is shown for it.
   const storedAnalysis =
-    isModerator && !isBuyer && !isSeller && dispute.aiSummary
-      ? { summary: dispute.aiSummary, suggestions: dispute.aiSuggestions ?? [] }
-      : null;
+    isModerator && dispute.aiSummary ? { summary: dispute.aiSummary, suggestions: dispute.aiSuggestions ?? [] } : null;
   const hasAnalysis = aiAnalysis !== null || storedAnalysis !== null;
   const analysisScope = aiAnalysis?.viewer === 'participant' ? PERSONAL_SCOPE : SAVED_SCOPE;
 
@@ -770,6 +778,8 @@ function DisputeDetailContent({ route, navigation }: Props) {
             </Card>
           </Animated.View>
         )}
+
+        {staff && !isModerator && <Text style={{ color: theme.colors.onSurface }}>{PARTY_NOTICE}</Text>}
 
         {/* AI Analysis Section */}
         <Animated.View entering={FadeInDown.delay(300).duration(400)}>
@@ -1135,7 +1145,7 @@ function DisputeDetailContent({ route, navigation }: Props) {
         </Dialog>
 
         <Dialog
-          visible={moderationDialogVisible}
+          visible={isModerator && moderationDialogVisible}
           onDismiss={() => {
             if (!resolving) {
               changeControl(() => setModerationDialogVisible(false));

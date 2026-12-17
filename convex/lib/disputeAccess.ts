@@ -47,13 +47,17 @@ export async function speakerSideOf(
   return "moderator";
 }
 
+export function isIndependentReviewer(actor: Doc<"users">, side: SpeakerSide) {
+  return isReviewerRole(actor.role) && side === "moderator";
+}
+
 // Project an already authorized dispute for the caller. A reviewer who is a party sees the participant view.
 export async function disputeForViewer(
   ctx: QueryCtx | MutationCtx,
   actor: Doc<"users">,
   dispute: Doc<"disputes">
 ): Promise<Doc<"disputes">> {
-  if (isReviewerRole(actor.role) && (await speakerSideOf(ctx, actor, dispute)) === "moderator") {
+  if (isIndependentReviewer(actor, await speakerSideOf(ctx, actor, dispute))) {
     return dispute;
   }
   const view = { ...dispute };
