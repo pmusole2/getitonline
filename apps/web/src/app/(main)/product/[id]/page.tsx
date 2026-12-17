@@ -70,6 +70,7 @@ import {
   Reviews,
 } from "@/components/product/ProductInformation";
 import { canManageCatalog, isStaffRole } from "@/lib/roles";
+import { canEditListing } from "@/components/listings/editListing";
 
 export default function ProductDetailPage() {
   const productId = useParams().id as Id<"products">;
@@ -596,6 +597,11 @@ function ProductDetail({ productId }: { productId: Id<"products"> }) {
                     {sellerDisplayName}
                   </Link>
                 </p>
+              )}
+              {user && canEditListing(user, product) && (
+                <Button variant="outline" size="sm" asChild>
+                  <Link href={ROUTES.EDIT_LISTING(product._id)}>Edit listing</Link>
+                </Button>
               )}
               <h1 className="text-2xl font-bold lg:text-3xl">
                 {product.title}

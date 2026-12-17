@@ -1,9 +1,10 @@
 "use client";
 
-import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
+import { editIssues, confirmStockRemoval, type Product } from "./editListing";
 import { ListingVariants } from "./ListingVariants";
 import {
   emptyListing,
@@ -62,10 +63,14 @@ const SUGGESTED_SPEC_FIELDS = [
 export function ListingForm({
   heading,
   initial = emptyListing,
+  edit,
+  onDelete,
   onSave,
 }: {
   heading: string;
   initial?: ListingState;
+  edit?: Product;
+  onDelete?: () => Promise<void>;
   onSave: (payload: ListingPayload) => Promise<void>;
 }) {
   const [formData, setFormData] = useState(initial.fields);
@@ -106,7 +111,7 @@ export function ListingForm({
   const uploaded = useRef(new Map<string, string>());
   const previews = useRef(new Set<string>());
   const mounted = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const urls = previews.current;
     mounted.current = true;
     return () => {
@@ -118,6 +123,7 @@ export function ListingForm({
   async function handleSubmit(asDraft: boolean) {
     if (submitting.current || isUploadingImages) return;
     const issues = validateListing(state);
+    if (edit) Object.assign(issues, editIssues(initial, state));
     if (!classifications?.some((c) => c._id === formData.classificationId))
       issues.categoryId = "Select an active category, subcategory and classification.";
     setErrors(issues);
@@ -125,6 +131,7 @@ export function ListingForm({
       toast.error(Object.values(issues)[0]);
       return;
     }
+    if (edit && !confirmStockRemoval(initial, state)) return;
     submitting.current = true;
     setIsSubmitting(true);
     try {
@@ -143,6 +150,26 @@ export function ListingForm({
       submitting.current = false;
       setIsSubmitting(false);
       toast.error(error instanceof Error ? error.message : "Failed to save listing");
+    }
+  }
+
+  async function handleDelete() {
+    if (
+      !edit ||
+      !onDelete ||
+      submitting.current ||
+      !window.confirm(`Permanently delete “${edit.title}”? This cannot be undone.`)
+    )
+      return;
+    submitting.current = true;
+    setIsSubmitting(true);
+    try {
+      await onDelete();
+    } catch {
+      if (!mounted.current) return;
+      submitting.current = false;
+      setIsSubmitting(false);
+      toast.error("Could not delete this listing. Try again.");
     }
   }
 
@@ -287,6 +314,14 @@ export function ListingForm({
 
       <h1 className="mb-6 text-2xl font-bold">{heading}</h1>
 
+      {edit && ["changes_requested", "rejected"].includes(edit.status) && (
+        <div className="mb-6 rounded-lg border p-4">
+          <strong>{edit.status === "rejected" ? "Listing rejected" : "Changes requested"}</strong>
+          <p className="whitespace-pre-wrap break-words">
+            {edit.reviewNotes || "No reviewer notes provided."}
+          </p>
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Form */}
         <div inert={isSubmitting} className="lg:col-span-2 min-w-0 space-y-6">
@@ -635,7 +670,9 @@ export function ListingForm({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="quantity">Quantity *</Label>
+                  <Label htmlFor="quantity">
+                    {variants.attributes.length ? "Default stock for new variants" : "Quantity *"}
+                  </Label>
                   <Input
                     id="quantity"
                     type="number"
@@ -959,7 +996,31 @@ export function ListingForm({
             </CardContent>
           </Card>
 
-          <ListingVariants state={state} onChange={setVariants} />
+          {initial.legacy?.length && !initial.variants.attributes.length ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Legacy variants</CardTitle>
+                <CardDescription>
+                  These options are preserved as stored and cannot be edited here.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {initial.legacy.map(({ name, options }) => (
+                  <div key={name}>
+                    <strong>{name}</strong>
+                    {options.map((o) => (
+                      <p key={o.value} className="break-words">
+                        {o.value} · {o.sku ?? "No SKU"} · {o.quantity ?? "—"} in stock · Price
+                        adjustment {o.priceDelta ?? 0}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : (
+            <ListingVariants state={state} onChange={setVariants} />
+          )}
 
           {/* Specifications */}
           <Card>
@@ -1063,13 +1124,14 @@ export function ListingForm({
         <div className="lg:col-span-1">
           <Card className="sticky top-4">
             <CardHeader>
-              <CardTitle>Publish Listing</CardTitle>
+              <CardTitle>{edit ? "Save changes" : "Publish Listing"}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="rounded-lg bg-muted p-4">
                 <p className="text-sm text-muted-foreground">
-                  Your listing will be reviewed before going live. Make sure all information is
-                  accurate.
+                  {edit?.status === "active"
+                    ? "Saving this live listing hides it from buyers. Submit it for review to make it visible again after approval. Saving as a draft keeps it hidden."
+                    : "Your listing will be reviewed before going live. Make sure all information is accurate."}
                 </p>
               </div>
 
@@ -1095,6 +1157,8 @@ export function ListingForm({
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     Saving...
                   </>
+                ) : edit ? (
+                  "Submit for review"
                 ) : (
                   "Publish Listing"
                 )}
@@ -1109,6 +1173,16 @@ export function ListingForm({
                 Save as Draft
               </Button>
 
+              {edit && onDelete && (
+                <Button
+                  variant="destructive"
+                  className="w-full"
+                  disabled={isSubmitting || isUploadingImages}
+                  onClick={handleDelete}
+                >
+                  Delete listing
+                </Button>
+              )}
               <Button variant="ghost" className="w-full" asChild>
                 <Link href={ROUTES.SELL}>Cancel</Link>
               </Button>
