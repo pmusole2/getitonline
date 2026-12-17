@@ -48,7 +48,7 @@ const sections = [
         icon: Users,
       },
       {
-        title: "Vendor Applications",
+        title: "Stores",
         href: ROUTES.ADMIN_VENDOR_APPLICATIONS,
         icon: Store,
       },

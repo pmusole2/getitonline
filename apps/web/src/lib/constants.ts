@@ -99,6 +99,7 @@ export const ROUTES = {
   BROWSE: "/browse",
   SEARCH: "/search",
   PRODUCT: (id: string) => `/product/${id}`,
+  STORES: "/stores",
   SELLER: (id: string) => `/seller/${id}`,
   CATEGORY: (slug: string) => `/browse/${slug}`,
 
