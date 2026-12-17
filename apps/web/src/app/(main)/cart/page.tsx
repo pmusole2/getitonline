@@ -410,6 +410,12 @@ export default function CartPage() {
                       </p>
                     ) : null}
 
+                    {item.selectedAddOns?.map(({ name, price }) => (
+                      <p key={name} className="mt-1 text-sm text-muted-foreground">
+                        {name} · {formatZMW(price)} included per item
+                      </p>
+                    ))}
+
                     {/* Shipping Option */}
                     {item.product.shippingOptions && item.product.shippingOptions.length > 0 && (
                       <div className="mt-2">

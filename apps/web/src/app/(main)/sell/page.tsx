@@ -195,6 +195,9 @@ function ListingTable({
               })}
             </TableCell>
             <TableCell className="text-right">
+              <Button variant="outline" size="sm" asChild>
+                <Link href={ROUTES.EDIT_LISTING(product._id)}>Edit</Link>
+              </Button>
               <Button variant="ghost" size="sm" asChild>
                 <Link href={ROUTES.PRODUCT(product._id)}>View</Link>
               </Button>
