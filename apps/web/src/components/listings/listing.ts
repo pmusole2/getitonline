@@ -49,6 +49,7 @@ export const initialFields = {
   primaryWhiteBackground: false,
 };
 export type ListingState = {
+  legacy?: ListingPayload["variants"];
   fields: typeof initialFields;
   images: ListingImage[];
   shippingOptions: ListingPayload["shippingOptions"];
@@ -227,7 +228,7 @@ export function buildListingPayload(
     price: Number(f.price),
     compareAtPrice: Number(f.compareAtPrice) || undefined,
     quantity: Number(f.quantity),
-    lowStockThreshold: Number(f.lowStockThreshold),
+    lowStockThreshold: f.lowStockThreshold ? Number(f.lowStockThreshold) : undefined,
     availabilityStatus: f.availabilityStatus,
     preorder: {
       isPreorder,

@@ -126,6 +126,7 @@ export const ROUTES = {
   SELLER_RETURNS: "/sell/returns",
   SELLER_REVIEWS: "/sell/reviews",
   CREATE_LISTING: "/sell/new",
+  EDIT_LISTING: (id: string) => `/sell/${id}/edit`,
   CREATE_PRODUCT: "/sell/new",
 
   // Protected - Account
