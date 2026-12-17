@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
-import { useAuth } from "@/hooks/useAuth";
+import { useAccountAccess } from "@/hooks/useAccountAccess";
+import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
+import { PickupPoints } from "@/components/admin/AdminEditors";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -52,7 +54,9 @@ const initialMethodForm = {
 };
 
 export default function AdminDeliveryPage() {
-  const { user, isLoading } = useAuth();
+  const access = useAccountAccess();
+  const { user } = access;
+  const isLoading = access.status !== "ready";
   const [zoneForm, setZoneForm] = useState(initialZoneForm);
   const [methodForm, setMethodForm] = useState(initialMethodForm);
   const [isSavingZone, setIsSavingZone] = useState(false);
@@ -66,14 +70,8 @@ export default function AdminDeliveryPage() {
   const upsertDeliveryZone = useMutation(api.delivery.upsertDeliveryZone);
   const upsertDeliveryMethod = useMutation(api.delivery.upsertDeliveryMethod);
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isLoading || !user)
+    return <AccountAccessNotice access={access} heading="Delivery settings" signInMessage="Sign in to manage delivery." />;
 
   if (user?.role !== "admin") {
     return (
@@ -176,6 +174,8 @@ export default function AdminDeliveryPage() {
           Configure zones and delivery methods used at checkout.
         </p>
       </div>
+
+      <PickupPoints key={user._id} adminId={user._id} zones={zones} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
