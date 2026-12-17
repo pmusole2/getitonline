@@ -53,12 +53,12 @@ function AdminShell({
   return (
     <div className="flex h-screen overflow-hidden">
       {/* Desktop Sidebar */}
-      <AdminSidebar className="hidden w-64 lg:flex" />
+      <AdminSidebar role={user.role} className="hidden w-64 lg:flex" />
 
       {/* Mobile Sidebar */}
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <SheetContent side="left" className="w-64 p-0">
-          <AdminSidebar />
+          <AdminSidebar role={user.role} />
         </SheetContent>
       </Sheet>
 

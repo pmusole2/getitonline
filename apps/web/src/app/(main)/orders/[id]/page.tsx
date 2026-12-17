@@ -45,12 +45,11 @@ import {
   AlertTriangle,
   MapPin,
   Phone,
-  MessageSquare,
   Shield,
   Copy,
   Loader2,
 } from "lucide-react";
-import { ROUTES } from "@/lib/constants";
+import { ROUTES, SUPPORT_EMAIL_URL } from "@/lib/constants";
 import { formatZMW } from "@gettitonline/shared";
 import { AccountAccessNotice } from "@/components/common/AccountAccessNotice";
 import { useAccountAccess, type AccountUser } from "@/hooks/useAccountAccess";
@@ -517,7 +516,12 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
   );
   const canConfirmDelivery = order.status === "shipped";
   const canComplete = order.status === "delivered";
-  const canDispute = order.status === "delivered";
+  const hasActions =
+    canConfirmDelivery ||
+    canComplete ||
+    completeOpen ||
+    canCancel ||
+    cancelOpen;
 
   return (
     <div className="container py-6">
@@ -759,7 +763,7 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
           </Card>
 
           {/* Actions */}
-          <Card>
+          <Card className={hasActions ? undefined : "hidden"}>
             <CardHeader>
               <CardTitle>Actions</CardTitle>
             </CardHeader>
@@ -819,23 +823,11 @@ function OrderDetailContent({ user }: { user: AccountUser }) {
                 </AlertDialog>
               )}
 
-              {/* Dispute */}
-              {canDispute && (
+              {canComplete && (
                 <Button variant="outline" className="w-full" asChild>
-                  <Link href={`${ROUTES.DISPUTES}/new?order=${order._id}`}>
-                    <AlertTriangle className="mr-2 h-4 w-4" />
-                    Open Dispute
-                  </Link>
+                  <a href={SUPPORT_EMAIL_URL}>Contact support</a>
                 </Button>
               )}
-
-              {/* Contact Store */}
-              <Button variant="outline" className="w-full" asChild>
-                <Link href={`${ROUTES.MESSAGES}?user=${order.sellerId}`}>
-                  <MessageSquare className="mr-2 h-4 w-4" />
-                  Contact Store
-                </Link>
-              </Button>
 
               {/* Cancel Order */}
               {(canCancel || cancelOpen) && (

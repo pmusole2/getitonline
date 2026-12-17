@@ -4,7 +4,6 @@ import Link from "next/link";
 import type { AccountUser } from "@/hooks/useAccountAccess";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,21 +12,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Bell,
-  Menu,
-  Settings,
-  LogOut,
-  User,
-  Store,
-  Moon,
-  Sun,
-} from "lucide-react";
+import { Menu, LogOut, User, Store, Moon, Sun } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 import { getRoleLabel } from "@/lib/roles";
 import { useTheme } from "next-themes";
-import { useQuery } from "convex/react";
-import { api } from "../../../../../../convex/_generated/api";
 
 interface AdminHeaderProps {
   readonly user: AccountUser;
@@ -37,19 +25,6 @@ interface AdminHeaderProps {
 
 export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
   const { theme, setTheme } = useTheme();
-
-  // Get unread notifications count
-  const unreadCount = useQuery(
-    api.notifications.getUnreadCount,
-    user?._id ? {} : "skip",
-  );
-
-  // Get open disputes count for moderators/admins
-  const openDisputes = useQuery(
-    api.disputes.getOpenDisputes,
-    user?._id ? { moderatorId: user._id } : "skip",
-  );
-  const disputeCount = openDisputes?.length ?? 0;
 
   return (
     <header className="flex h-16 items-center justify-between border-b bg-background px-4 lg:px-6">
@@ -73,18 +48,6 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
 
       {/* Right Side */}
       <div className="flex items-center gap-2">
-        {/* Open Disputes Badge */}
-        {disputeCount > 0 && (
-          <Button variant="outline" size="sm" asChild>
-            <Link href={ROUTES.ADMIN_DISPUTES}>
-              <Badge variant="destructive" className="mr-2">
-                {disputeCount}
-              </Badge>
-              Open Disputes
-            </Link>
-          </Button>
-        )}
-
         {/* Theme Toggle */}
         <Button
           variant="ghost"
@@ -94,21 +57,6 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
           <Sun className="h-5 w-5 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
           <Moon className="absolute h-5 w-5 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
           <span className="sr-only">Toggle theme</span>
-        </Button>
-
-        {/* Notifications */}
-        <Button variant="ghost" size="icon" asChild className="relative">
-          <Link href={ROUTES.NOTIFICATIONS}>
-            <Bell className="h-5 w-5" />
-            {unreadCount && unreadCount > 0 && (
-              <Badge
-                variant="destructive"
-                className="absolute -right-1 -top-1 h-5 w-5 rounded-full p-0 text-xs"
-              >
-                {unreadCount > 99 ? "99+" : unreadCount}
-              </Badge>
-            )}
-          </Link>
         </Button>
 
         {/* User Menu */}
@@ -149,12 +97,6 @@ export function AdminHeader({ onMenuClick, user, signOut }: AdminHeaderProps) {
               <Link href={ROUTES.PROFILE}>
                 <User className="mr-2 h-4 w-4" />
                 Profile
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link href={ROUTES.ADMIN_SETTINGS}>
-                <Settings className="mr-2 h-4 w-4" />
-                Settings
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator />

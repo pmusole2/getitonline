@@ -1,5 +1,6 @@
 "use client";
 
+import type { UserRole } from "@/types";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -8,24 +9,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   LayoutDashboard,
   Users,
-  Package,
   ClipboardCheck,
-  ShoppingCart,
-  FolderTree,
-  AlertTriangle,
-  CreditCard,
-  Wallet,
-  BarChart3,
-  FileText,
-  Settings,
-  ChevronLeft,
   Store,
   Tags,
   Truck,
 } from "lucide-react";
 import { ROUTES } from "@/lib/constants";
 
-const sidebarNav = [
+const sections = [
   {
     title: "Overview",
     items: [
@@ -50,24 +41,9 @@ const sidebarNav = [
         icon: Store,
       },
       {
-        title: "Product Approvals",
-        href: ROUTES.ADMIN_PRODUCTS,
-        icon: Package,
-      },
-      {
         title: "Listing Review Queue",
         href: ROUTES.ADMIN_LISTING_REVIEW,
         icon: ClipboardCheck,
-      },
-      {
-        title: "Orders",
-        href: ROUTES.ADMIN_ORDERS,
-        icon: ShoppingCart,
-      },
-      {
-        title: "Categories",
-        href: ROUTES.ADMIN_CATEGORIES,
-        icon: FolderTree,
       },
       {
         title: "Delivery",
@@ -81,59 +57,27 @@ const sidebarNav = [
       },
     ],
   },
-  {
-    title: "Disputes & Finance",
-    items: [
-      {
-        title: "Disputes",
-        href: ROUTES.ADMIN_DISPUTES,
-        icon: AlertTriangle,
-      },
-      {
-        title: "Transactions",
-        href: ROUTES.ADMIN_TRANSACTIONS,
-        icon: CreditCard,
-      },
-      {
-        title: "Escrow",
-        href: ROUTES.ADMIN_ESCROW,
-        icon: Wallet,
-      },
-    ],
-  },
-  {
-    title: "Analytics",
-    items: [
-      {
-        title: "Analytics",
-        href: ROUTES.ADMIN_ANALYTICS,
-        icon: BarChart3,
-      },
-      {
-        title: "Reports",
-        href: ROUTES.ADMIN_REPORTS,
-        icon: FileText,
-      },
-    ],
-  },
-  {
-    title: "Settings",
-    items: [
-      {
-        title: "Settings",
-        href: ROUTES.ADMIN_SETTINGS,
-        icon: Settings,
-      },
-    ],
-  },
 ];
 
 interface AdminSidebarProps {
+  role: UserRole;
   className?: string;
 }
 
-export function AdminSidebar({ className }: AdminSidebarProps) {
+export function AdminSidebar({ role, className }: AdminSidebarProps) {
   const pathname = usePathname();
+  const isAdmin = role === "admin";
+  const sidebarNav = sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) =>
+          isAdmin ||
+          item.href === ROUTES.ADMIN_DASHBOARD ||
+          item.href === ROUTES.ADMIN_LISTING_REVIEW
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
 
   return (
     <div className={cn("flex h-full flex-col border-r bg-background", className)}>

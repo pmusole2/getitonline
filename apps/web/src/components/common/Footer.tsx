@@ -1,24 +1,20 @@
 import Link from "next/link";
-import { ROUTES } from "@/lib/constants";
+import { HELP_CENTER_URL, PRIVACY_POLICY_URL, ROUTES, SUPPORT_EMAIL_URL, TERMS_OF_SERVICE_URL } from "@/lib/constants";
 
 const footerLinks = {
   marketplace: [
     { name: "Browse", href: ROUTES.BROWSE },
     { name: "Categories", href: ROUTES.BROWSE },
     { name: "Our Store", href: ROUTES.BROWSE },
-    { name: "How It Works", href: "#" },
   ],
   support: [
-    { name: "Help Center", href: "#" },
-    { name: "Safety Tips", href: "#" },
-    { name: "Contact Us", href: "#" },
-    { name: "Report an Issue", href: "#" },
+    { name: "Help Center", href: HELP_CENTER_URL },
+    { name: "Contact Us", href: SUPPORT_EMAIL_URL },
+    { name: "Report an Issue", href: SUPPORT_EMAIL_URL },
   ],
   legal: [
-    { name: "Terms of Service", href: "#" },
-    { name: "Privacy Policy", href: "#" },
-    { name: "Escrow Policy", href: "#" },
-    { name: "Refund Policy", href: "#" },
+    { name: "Terms of Service", href: TERMS_OF_SERVICE_URL },
+    { name: "Privacy Policy", href: PRIVACY_POLICY_URL },
   ],
 };
 
